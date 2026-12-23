@@ -68,12 +68,40 @@ try {
   assert.equal(new Set(centers).size, branched.nodes.length, 'Branch nodes have unique positions');
   await page.screenshot({ path: 'artifacts/webview-graph.png', fullPage: true });
 
+  // Large graphs are windowed: a layer beyond the first window must be reachable.
+  const large = structuredClone(demo);
+  large.model.path = 'test-large-chain'; large.model.name = 'Large chain fixture';
+  large.nodes = Array.from({ length: 300 }, (_, i) => ({ ...structuredClone(demo.nodes[0]), id: `n${i}`, name: `layer-${i}` }));
+  large.edges = large.nodes.slice(1).map((n, i) => ({ source: `n${i}`, target: n.id, tensor: `t${i}` }));
+  await page.evaluate(report => window.postMessage({ type: 'report', report }, '*'), large);
+  await page.getByRole('button', { name: 'Graph', exact: true }).click();
+  assert.equal(await page.locator('.graph-node').count(), 120);
+  assert.match(await page.locator('.graph-limit').textContent(), /1–120 of 300/);
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  assert.match(await page.locator('.graph-limit').textContent(), /121–240 of 300/);
+  await page.getByRole('button', { name: 'Layers', exact: true }).click();
+  await page.getByRole('searchbox').fill('layer-290');
+  await page.locator('.table-node', { hasText: 'layer-290' }).first().click();
+  await page.getByRole('searchbox').fill('');
+  await page.getByRole('button', { name: 'Graph', exact: true }).click();
+  assert.equal(await page.locator('.graph-node.selected').count(), 1, 'Selected layer outside first window is drawn');
+  assert.equal(await page.locator('.graph-node').count(), 120);
   await page.evaluate(({ report, comparison }) => window.postMessage({ type: 'report', report, comparison }, '*'), { report: branched, comparison: demo });
   await page.locator('.comparison').waitFor();
   await page.getByRole('button', { name: 'Clear comparison', exact: true }).click();
   assert.equal(await page.locator('.comparison').count(), 0);
   await page.evaluate(() => window.postMessage({ type: 'navigate', tab: 'compute' }, '*'));
   await page.getByRole('heading', { name: 'Meet the machine' }).waitFor();
+  // Native (non-ONNX) profilers advertise their own choices instead of ONNX Runtime providers.
+  const native = structuredClone(demo);
+  native.model.path = 'test-native-profile'; native.model.name = 'Native profile fixture'; native.model.format = 'Core ML';
+  native.capabilities.profiling = true;
+  native.capabilities.profileProviders = [{ provider: 'CoreML:CPU_ONLY', label: 'Core ML · CPU only' }, { provider: 'CoreML:ALL', label: 'Core ML · all compute units' }];
+  await page.evaluate(report => window.postMessage({ type: 'report', report }, '*'), native);
+  await page.getByRole('heading', { name: 'Meet the machine' }).waitFor();
+  assert.deepEqual(await page.getByLabel('Execution provider', { exact: true }).locator('option').allTextContents(), ['Core ML · CPU only', 'Core ML · all compute units']);
+  assert.equal(await page.getByLabel('GPU device ID', { exact: true }).isDisabled(), true);
+  assert.equal(await page.getByRole('checkbox', { name: /Allow CPU fallback/ }).isDisabled(), true, 'ONNX fallback policy does not apply to native profilers');
   // GPU configuration is a protocol fixture; no GPU timing is fabricated by this test.
   const gpu = structuredClone(demo);
   gpu.model.path = 'test-gpu-options'; gpu.model.name = 'GPU protocol fixture'; gpu.capabilities.profiling = true;
@@ -98,11 +126,13 @@ try {
     report.profile = { provider: request.provider, deviceId: request.deviceId, allowCpuFallback: request.allowCpuFallback,
       iterations: 20, warmup: 3, latencyMs: { mean: 1, median: 1, p95: 1, min: 1, max: 1 }, throughput: 1000,
       inputShapes: request.shapes, nodes: [], notes: ['Test protocol fixture; these are not hardware measurements.'],
+      telemetry: { intervalMs: 250, durationMs: 1000, samples: 4, peakRssBytes: 1048576, notes: ['fixture'], cpuProcessPercent: { mean: 50, max: 80 }, gpu: { source: 'fixture', samples: 4, utilizationPercent: { mean: 60, max: 90 }, memoryUsedBytes: { max: 2097152 } } },
       placement: { requestedProvider: request.provider, observedProviders: [request.provider], cpuFallback: false, verified: true } };
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ type: 'report', report }) });
   });
   await page.getByRole('button', { name: 'Run benchmark', exact: true }).click();
   await page.getByRole('heading', { name: 'Execution placement', exact: true }).waitFor();
+  assert.equal(await page.getByRole('heading', { name: 'Resource use during measured runs' }).count(), 1);
   assert.equal(submitted.deviceId, 2);
   assert.equal(submitted.allowCpuFallback, false);
   assert.equal(submitted.provider, 'CUDAExecutionProvider');

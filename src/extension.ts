@@ -138,7 +138,7 @@ class Inspector {
       case 'cancel': this.job?.abort(); this.job = undefined; this.post({ type: 'busy', busy: false }); return;
       case 'profile': {
         if (!this.file || !this.report?.capabilities.profiling) throw new Error('Runtime profiling requires a supported ONNX model.');
-        if (typeof message.provider !== 'string' || !this.report.hardware.providers.includes(message.provider)) throw new Error('Choose an available execution provider.');
+        if (typeof message.provider !== 'string' || !(this.report.capabilities.profileProviders?.map(item => item.provider) ?? this.report.hardware.providers).includes(message.provider)) throw new Error('Choose an available execution provider.');
         if (!Number.isInteger(message.iterations) || message.iterations < 1 || message.iterations > 200) throw new Error('Profile iterations must be between 1 and 200.');
         const deviceId = message.deviceId ?? 0;
         const allowCpuFallback = message.allowCpuFallback ?? true;

@@ -290,7 +290,12 @@ def analyze_coreml(path):
                     producers[tensor] = identifier
     else:
         warnings.append(f'Core ML model type {kind} is recognized but layer extraction is not yet supported.')
-    return report(path, 'Core ML', nodes, inputs, outputs, edges, list(dict.fromkeys(warnings)), weights, spec.description.metadata.author, spec.description.metadata.shortDescription)
+    result = report(path, 'Core ML', nodes, inputs, outputs, edges, list(dict.fromkeys(warnings)), weights, spec.description.metadata.author, spec.description.metadata.shortDescription)
+    from .native_profiling import COREML_PROVIDERS, coreml_profiles_available
+    runnable = coreml_profiles_available() and all(f.type.WhichOneof('Type') == 'multiArrayType' for f in spec.description.input)
+    result['capabilities'].update(profiling=runnable, profileProviders=[{'provider': key, 'label': label} for key, (_, label) in COREML_PROVIDERS.items()] if runnable else [],
+        reason='Core ML static inspection. Prediction latency can be benchmarked per requested compute-unit set on macOS; device placement is not observable.' if runnable else 'Core ML static inspection. Prediction benchmarks need macOS, coremltools and multi-array inputs only (image inputs are not synthesized).')
+    return result
 
 
 def analyze(value):

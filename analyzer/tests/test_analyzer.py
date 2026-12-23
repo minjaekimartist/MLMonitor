@@ -195,7 +195,8 @@ class CoreMLTests(unittest.TestCase):
             result = analyze(path)
         self.assertEqual(result['summary']['parameters'], 8)
         self.assertEqual(result['nodes'][0]['opType'], 'Gemm')
-        self.assertFalse(result['capabilities']['profiling'])
+        import platform
+        self.assertEqual(result['capabilities']['profiling'], platform.system() == 'Darwin')  # multi-array inputs are benchmarkable on macOS only
 
 
 if __name__ == '__main__':

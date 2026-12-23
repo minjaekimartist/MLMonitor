@@ -16,6 +16,8 @@ let busyMessage = '';
 let error = '';
 let zoom = 1;
 let listLimit = 250;
+let graphStart = 0;
+const graphWindow = 120;
 let profileDraft: { provider: string; iterations: string; deviceId: string; allowCpuFallback: boolean; shapes: string } | undefined;
 const app = document.getElementById('app') ?? document.body.appendChild(document.createElement('div'));
 app.id = 'app';
@@ -57,7 +59,12 @@ function metric(label: string, value: string, detail: string, accent = false): H
   return append(el('div', `metric ${accent ? 'metric-accent' : ''}`), el('div', 'metric-label', label), el('div', 'metric-value', value), el('div', 'metric-detail', detail));
 }
 function detailRow(label: string, value: string): HTMLElement { return append(el('div', 'detail-row'), el('span', 'muted', label), el('span', 'mono', value)); }
-function selectNode(id: string): void { selectedId = id; neuron = undefined; persist(); render(); }
+function selectNode(id: string): void {
+  selectedId = id; neuron = undefined;
+  const index = report?.nodes.findIndex(n => n.id === id) ?? -1;
+  if (index >= 0 && (index < graphStart || index >= graphStart + graphWindow)) graphStart = Math.max(0, Math.min(index - Math.floor(graphWindow / 2), report!.nodes.length - graphWindow));
+  persist(); render();
+}
 function setTab(next: Tab): void { tab = next; persist(); render(); }
 function matches(node: ModelNode): boolean { return `${node.name} ${node.opType} ${node.id}`.toLowerCase().includes(query.toLowerCase()); }
 
@@ -221,9 +228,9 @@ function renderGraphPage(): HTMLElement {
   const page = el('div', 'page graph-page');
   const heading = sectionTitle('The shape of your model', 'CONNECTED OPERATIONS');
   const controls = el('div', 'graph-controls');
-  const redraw = (): void => { const graph = document.getElementById('main-graph'); if (graph) graph.replaceWith(renderGraph(120)); };
+  const redraw = (): void => { const graph = document.getElementById('main-graph'); if (graph) graph.replaceWith(renderGraph(graphWindow)); };
   append(controls, button('Zoom out', () => { zoom = Math.max(.3, zoom - .2); redraw(); }, 'icon-button', 'minus'), button('Fit', () => { zoom = 1; redraw(); }, 'button button-subtle'), button('Zoom in', () => { zoom = Math.min(3, zoom + .2); redraw(); }, 'icon-button', 'plus'));
-  append(heading, controls); append(page, heading, renderGraph(120), append(el('div', 'graph-legend'), badge('Weighted operation', 'mint'), badge('Activation', 'purple'), badge('Transform', 'blue'), el('span', 'muted', 'Select any operation to inspect it.')));
+  append(heading, controls); append(page, heading, renderGraph(graphWindow), append(el('div', 'graph-legend'), badge('Weighted operation', 'mint'), badge('Activation', 'purple'), badge('Transform', 'blue'), el('span', 'muted', 'Select any operation to inspect it.')));
   return page;
 }
 function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string> = {}): SVGElementTagNameMap[K] {
@@ -234,7 +241,8 @@ function renderGraph(limit: number, miniature = false): HTMLElement {
   const r = report!, outer = el('div', `graph-shell ${miniature ? 'miniature' : ''}`); if (!miniature) outer.id = 'main-graph';
   if (!r.nodes.length) return append(outer, el('p', 'empty-inline', 'No execution graph is available in this artifact.'));
   if (r.capabilities.graphAvailable === false || (!r.inputs.length && !r.outputs.length && !r.edges.length)) return append(outer, el('p', 'empty-inline', 'This artifact does not provide an executable forward graph. Explore tensors and architecture metadata in Overview and Layers, or export ONNX to inspect execution and profile inference.'));
-  const visible = r.nodes.slice(0, limit), ids = new Set(visible.map(n => n.id));
+  const start = miniature ? 0 : Math.max(0, Math.min(graphStart, Math.max(0, r.nodes.length - limit)));
+  const visible = r.nodes.slice(start, start + limit), ids = new Set(visible.map(n => n.id));
   const edges = r.edges.filter(e => ids.has(e.source) && ids.has(e.target));
   const incoming = new Map(visible.map(n => [n.id, 0]));
   const outgoing = new Map<string, string[]>();
@@ -269,7 +277,18 @@ function renderGraph(limit: number, miniature = false): HTMLElement {
     group.append(label, sub); group.addEventListener('click', () => selectNode(node.id)); group.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectNode(node.id); } }); canvas.appendChild(group);
   });
   const scroll = el('div', 'graph-scroll'); scroll.appendChild(canvas); append(outer, scroll);
-  if (r.nodes.length > limit) append(outer, el('div', 'graph-limit', `Showing the first ${limit} of ${r.nodes.length.toLocaleString()} operations. Use the searchable explorer to inspect every layer.`));
+  if (r.nodes.length > limit) {
+    const bar = el('div', 'graph-limit');
+    if (miniature) append(bar, el('span', '', `Showing the first ${limit} of ${r.nodes.length.toLocaleString()} operations. Use the Graph tab to page through every operation.`));
+    else {
+      const page = (to: number): void => { graphStart = Math.max(0, Math.min(to, r.nodes.length - limit)); const graph = document.getElementById('main-graph'); if (graph) graph.replaceWith(renderGraph(limit)); };
+      const previous = button('Previous', () => page(start - limit), 'text-button'), next = button('Next', () => page(start + limit), 'text-button');
+      previous.disabled = start === 0; next.disabled = start + limit >= r.nodes.length;
+      append(bar, el('span', '', `Showing operations ${(start + 1).toLocaleString()}–${Math.min(start + limit, r.nodes.length).toLocaleString()} of ${r.nodes.length.toLocaleString()}. Edges to operations outside this window are hidden.`), previous, next);
+    }
+    bar.style.display = 'flex'; bar.style.gap = '14px'; bar.style.alignItems = 'center';
+    append(outer, bar);
+  }
   return outer;
 }
 function renderLayers(): HTMLElement {
@@ -353,10 +372,12 @@ function renderCompute(): HTMLElement {
   const providerLabel = el('label', 'form-field'), provider = el('select', 'select-input');
   provider.setAttribute('aria-label', 'Execution provider');
   append(providerLabel, el('span', '', 'Execution provider'));
-  hw.providers.forEach(p => { const label = hw.backends?.find(backend => backend.provider === p)?.label; const option = el('option', '', label ? `${label} (${p})` : p); option.value = p; append(provider, option); });
-  if (!hw.providers.length) append(provider, el('option', '', 'No runtime installed'));
-  const preferred = profileDraft?.provider ?? r.profile?.provider ?? 'CPUExecutionProvider';
-  if (hw.providers.includes(preferred)) provider.value = preferred;
+  const native = r.capabilities.profileProviders;
+  const choices = native ? native.map(item => item.provider) : hw.providers;
+  choices.forEach(p => { const label = native ? native.find(item => item.provider === p)?.label : hw.backends?.find(backend => backend.provider === p)?.label; const option = el('option', '', label ? (native ? label : `${label} (${p})`) : p); option.value = p; append(provider, option); });
+  if (!choices.length) append(provider, el('option', '', 'No runtime installed'));
+  const preferred = profileDraft?.provider ?? r.profile?.provider ?? choices[0] ?? 'CPUExecutionProvider';
+  if (choices.includes(preferred)) provider.value = preferred;
   append(providerLabel, provider);
   const iterationLabel = el('label', 'form-field'), iterations = el('input', 'number-input'); iterations.type = 'number'; iterations.min = '1'; iterations.max = '200'; iterations.step = '1'; iterations.value = profileDraft?.iterations ?? String(r.profile?.iterations ?? 20); iterations.required = true; append(iterationLabel, el('span', '', 'Measured iterations'), iterations);
   append(form, append(el('div', 'profile-options'), providerLabel, iterationLabel));
@@ -366,12 +387,12 @@ function renderCompute(): HTMLElement {
   const fallbackLabel = el('label', 'fallback-field'), allowCpuFallback = el('input'); allowCpuFallback.type = 'checkbox'; allowCpuFallback.checked = profileDraft?.allowCpuFallback ?? r.profile?.allowCpuFallback ?? true;
   append(fallbackLabel, allowCpuFallback, append(el('span'), el('strong', '', 'Allow CPU fallback'), el('small', 'muted', 'Disable to reject operations assigned to CPU.')));
   append(form, append(el('div', 'profile-options'), deviceLabel, fallbackLabel));
-  const updateProvider = (): void => { deviceId.disabled = !gpuProviders.has(provider.value); allowCpuFallback.disabled = provider.value === 'CPUExecutionProvider'; };
+  const updateProvider = (): void => { deviceId.disabled = !gpuProviders.has(provider.value); allowCpuFallback.disabled = !gpuProviders.has(provider.value); };
   provider.addEventListener('change', updateProvider); updateProvider();
   const shapesLabel = el('label', 'form-field'), shapes = el('textarea', 'shapes-input mono'); shapes.rows = 4; shapes.spellcheck = false;
   const defaults = Object.fromEntries(r.inputs.map(t => [t.name, t.shape.map(d => typeof d === 'number' && d > 0 ? d : 1)])); shapes.value = profileDraft?.shapes ?? JSON.stringify(r.profile?.inputShapes ?? defaults, null, 2);
   append(shapesLabel, el('span', '', 'Input shapes · JSON'), shapes, el('small', 'muted', 'Dynamic dimensions default to 1. Set the exact shape you want to measure.')); append(form, shapesLabel);
-  const run = button('Run benchmark', () => {}, 'button button-primary', 'compute'); run.type = 'submit'; run.disabled = busy || !r.capabilities.profiling || !hw.providers.length;
+  const run = button('Run benchmark', () => {}, 'button button-primary', 'compute'); run.type = 'submit'; run.disabled = busy || !r.capabilities.profiling || !choices.length;
   form.addEventListener('submit', e => {
     e.preventDefault();
     profileDraft = { provider: provider.value, iterations: iterations.value, deviceId: deviceId.value, allowCpuFallback: allowCpuFallback.checked, shapes: shapes.value };
@@ -381,7 +402,7 @@ function renderCompute(): HTMLElement {
       const n = Number(iterations.value); if (!Number.isInteger(n) || n < 1 || n > 200) throw new Error('Choose between 1 and 200 measured iterations.');
       const gpu = gpuProviders.has(provider.value), device = gpu ? Number(deviceId.value) : 0;
       if (!Number.isInteger(device) || device < 0 || device > 1023) throw new Error('Choose a GPU device ID from 0 to 1023.');
-      send({ type: 'profile', provider: provider.value, iterations: n, shapes: value as Record<string, number[]>, deviceId: device, allowCpuFallback: provider.value === 'CPUExecutionProvider' || allowCpuFallback.checked });
+      send({ type: 'profile', provider: provider.value, iterations: n, shapes: value as Record<string, number[]>, deviceId: device, allowCpuFallback: !gpu || allowCpuFallback.checked });
     } catch (e) { error = e instanceof Error ? e.message : 'Invalid input shapes'; render(); }
   });
   append(form, run); append(benchmark, form); append(page, benchmark);
@@ -391,6 +412,18 @@ function renderCompute(): HTMLElement {
     if (p.placement) {
       const placement = el('div', 'panel'); append(placement, sectionTitle('Execution placement', 'VERIFIED FROM THE RUNTIME TRACE'), badge(p.placement.verified ? 'Requested provider observed' : 'Requested provider unverified', p.placement.verified ? 'mint' : ''), detailRow('Device ID', String(p.deviceId ?? 0)), detailRow('Observed providers', p.placement.observedProviders.join(', ') || 'No provider events'), detailRow('CPU fallback', p.placement.cpuFallback ? 'Observed' : 'Not observed'), detailRow('CPU fallback policy', p.allowCpuFallback === false ? 'Disabled' : 'Allowed'));
       append(results, placement);
+    }
+    if (p.telemetry) {
+      const t = p.telemetry, panel = el('div', 'panel');
+      append(panel, sectionTitle('Resource use during measured runs', 'SAMPLED TELEMETRY'), badge(`${t.samples} CPU sample${t.samples === 1 ? '' : 's'}`));
+      append(panel, detailRow('Analyzer CPU (mean / max)', t.cpuProcessPercent ? `${t.cpuProcessPercent.mean.toFixed(0)}% / ${t.cpuProcessPercent.max.toFixed(0)}% of one core` : 'Unavailable'));
+      append(panel, detailRow('Peak process memory', bytes(t.peakRssBytes)));
+      if (t.gpu) {
+        append(panel, detailRow(`GPU utilization (${t.gpu.source})`, t.gpu.utilizationPercent ? `${t.gpu.utilizationPercent.mean.toFixed(0)}% mean / ${t.gpu.utilizationPercent.max.toFixed(0)}% max · ${t.gpu.samples} samples` : 'Unavailable'));
+        append(panel, detailRow('GPU memory in use (max)', t.gpu.memoryUsedBytes ? bytes(t.gpu.memoryUsedBytes.max) : 'Unavailable'));
+      }
+      t.notes.forEach(note => append(panel, el('p', 'note', note)));
+      append(results, panel);
     }
     const tablePanel = el('div', 'panel'); append(tablePanel, sectionTitle('Operator execution', 'RUNTIME TRACE'), el('p', 'muted', 'Provider labels come from runtime trace events. Operator totals include all calls in the trace and may include warmup; they are not end-to-end latency.'));
     const tableWrap = el('div', 'table-wrap'), table = el('table', 'data-table'), head = el('tr'); ['Operation', 'Provider', 'Total time', 'Calls'].forEach(t => append(head, el('th', '', t))); const thead = el('thead'); append(thead, head); append(table, thead);
@@ -409,7 +442,7 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
   if (message.type === 'report') {
     const changed = report?.model.path !== message.report.model.path;
     report = message.report; comparison = message.comparison;
-    if (changed) { selectedId = report.nodes[0]?.id ?? ''; neuron = undefined; listLimit = 250; zoom = 1; query = ''; profileDraft = undefined; }
+    if (changed) { selectedId = report.nodes[0]?.id ?? ''; neuron = undefined; listLimit = 250; graphStart = 0; zoom = 1; query = ''; profileDraft = undefined; }
     if (!report.nodes.some(n => n.id === selectedId)) selectedId = report.nodes[0]?.id ?? '';
     error = ''; persist(); render();
   } else if (message.type === 'busy') { busy = message.busy; busyMessage = message.message ?? ''; render(); }

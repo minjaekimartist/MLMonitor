@@ -65,6 +65,25 @@ def safetensors_neuron(path, node_id, index):
     return neuron_result(node_id, index, values, label='Tensor row', formula='row = weights[index, ...]', notes=['This weights-only artifact does not specify which tensor axis represents an output neuron. A row is shown along the first axis; no forward computation is inferred.'])
 
 
+def _external_view(onnx, tensor, base_dir):
+    """Memory-map an ONNX external-data tensor so only the touched rows are read. None if not external."""
+    if tensor.data_location != onnx.TensorProto.EXTERNAL:
+        return None
+    np = dependency('numpy', 'onnx')
+    entries = {e.key: e.value for e in tensor.external_data}
+    dtype = np.dtype(onnx.helper.tensor_dtype_to_np_dtype(tensor.data_type))
+    if dtype.kind not in 'fiu' or 'location' not in entries:
+        return None
+    file = (base_dir / entries['location']).resolve()
+    if base_dir.resolve() not in file.parents:  # load_onnx validates this too; keep the view self-contained.
+        raise AnalysisError('External data must stay inside the model directory.')
+    offset = int(entries.get('offset', 0))
+    count = math.prod(tensor.dims)
+    if offset < 0 or offset + count * dtype.itemsize > file.stat().st_size:
+        raise AnalysisError('External data file is shorter than the tensor requires.')
+    return np.memmap(file, dtype=dtype, mode='r', offset=offset, shape=tuple(tensor.dims))
+
+
 def onnx_neuron(path, node_id, index):
     onnx, model = load_onnx(path)
     pos = _index(node_id)
@@ -76,9 +95,11 @@ def onnx_neuron(path, node_id, index):
         raise AnalysisError('Unit inspection supports Conv, Gemm, and MatMul with a constant second input.')
     tensor = initializers[node.input[1]]
     dims = list(tensor.dims)
-    if math.prod(dims) > 64_000_000:
-        raise AnalysisError('Weight tensor exceeds the 64-million-element unit-inspection limit.')
-    array = onnx.numpy_helper.to_array(tensor, base_dir=str(path.parent))
+    array = _external_view(onnx, tensor, path.parent)
+    if array is None:
+        if math.prod(dims) > 64_000_000:
+            raise AnalysisError('Weight tensor exceeds the 64-million-element unit-inspection limit for weights stored inside the .onnx file. Store large weights as ONNX external data to inspect single units without loading the whole tensor.')
+        array = onnx.numpy_helper.to_array(tensor, base_dir=str(path.parent))
     attrs = {a.name: onnx.helper.get_attribute_value(a) for a in node.attribute}
     if node.op_type == 'Conv':
         if array.ndim < 3:

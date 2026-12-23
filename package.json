@@ -1,8 +1,8 @@
 {
   "name": "mlmonitor",
-  "displayName": "MLMonitor \u2014 Model & Compute Inspector",
+  "displayName": "MLMonitor — Model & Compute Inspector",
   "description": "Inspect Hugging Face, GGUF, ONNX, PyTorch, Keras, TensorFlow, TFLite and Core ML. Profile ONNX on CPU, CUDA and ROCm.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "mlmonitor",
   "license": "MIT",
   "engines": {
@@ -173,19 +173,25 @@
     "watch": "node scripts/build.mjs --watch",
     "check": "tsc --noEmit",
     "test": "node --test test/*.test.mjs && node scripts/test-python.mjs",
-    "package": "vsce package --allow-missing-repository --no-rewrite-relative-links",
+    "package": "vsce package --no-rewrite-relative-links",
     "preview": "node scripts/preview.mjs",
-    "test:ui": "npm run build && node scripts/test-webview.mjs"
+    "test:ui": "npm run build && node scripts/test-webview.mjs",
+    "test:host": "node test/integration/run.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
     "@types/node": "^22.10.0",
     "@types/vscode": "^1.95.0",
+    "@vscode/test-electron": "^4.0.0",
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.25.0",
     "typescript": "^5.7.2"
   },
   "overrides": {
     "minimatch": "^11.0.22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/minjaekimartist/MLMonitor.git"
   }
 }
