@@ -31,7 +31,7 @@ npm run package
 code --install-extension mlmonitor-0.3.0.vsix
 ```
 
-You can also use **Extensions → … → Install from VSIX…**. No Marketplace publication is required.
+You can also use **Extensions → … → Install from VSIX…**. No Marketplace publication is required. Maintainers: see [publishing](docs/publishing.md).
 
 ## Explore a model
 
