@@ -83,6 +83,22 @@ class CoreMLProfileTests(unittest.TestCase):
         self.assertNotIn('placement', result)
         self.assertTrue(any('request, not evidence' in note for note in result['notes']))
 
+    @unittest.skipUnless(has('PIL'), 'Pillow is required for image inputs')
+    def test_fixed_size_image_input_is_benchmarked_with_a_black_image(self):
+        import numpy as np
+        import coremltools as ct
+        from coremltools.converters.mil import Builder as mb
+
+        @mb.program(input_specs=[mb.TensorSpec(shape=(1, 3, 8, 8))])
+        def program(x):
+            return mb.reduce_mean(x=x, axes=[2, 3], keep_dims=False)
+        path = Path(self.tmp.name) / 'image.mlpackage'
+        ct.convert(program, inputs=[ct.ImageType(name='x', shape=(1, 3, 8, 8))], convert_to='mlprogram').save(str(path))
+        caps = analyze(path)['capabilities']
+        self.assertTrue(caps['profiling'], caps)
+        result = profile(path, 'CoreML:CPU_ONLY', iterations=3)
+        self.assertEqual(result['inputShapes'], {'x': [8, 8]})
+
     def test_unknown_compute_units_rejected(self):
         with self.assertRaisesRegex(AnalysisError, 'Choose one of'):
             profile(self.path, 'CoreML:NOPE')

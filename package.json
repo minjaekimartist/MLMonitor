@@ -176,7 +176,8 @@
     "package": "vsce package --no-rewrite-relative-links",
     "preview": "node scripts/preview.mjs",
     "test:ui": "npm run build && node scripts/test-webview.mjs",
-    "test:host": "node test/integration/run.mjs"
+    "test:host": "node test/integration/run.mjs",
+    "test:ui:real": "npm run build && node scripts/test-webview-real.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

@@ -54,7 +54,7 @@ Use **MLMonitor: Open Model Folder** for a local Hugging Face bundle or TensorFl
 | Keras (`.keras`, `.h5`, `.hdf5`, unzipped model directory) | Serialized layer config/connectivity and available HDF5 weight metadata; weights-only files have no graph | Export to ONNX first | `h5py` for weights; ZIP/config parsing uses standard library |
 | TensorFlow GraphDef (`.pb`) / SavedModel directory | Protobuf operations, constants, signatures, and function components; SavedModel variable checkpoint weights are excluded | Export to ONNX first | `tensorflow` |
 | TFLite (`.tflite`) | Subgraph operations, IO, constant buffers and quantization metadata | CPU interpreter latency (no per-operator timing, no delegates) | `tflite`, `flatbuffers`; `tensorflow`, `ai-edge-litert` or `tflite-runtime` and `numpy` to benchmark |
-| Core ML (`.mlmodel`, `.mlpackage`) | Neural-network / ML Program structure and available specification metadata | macOS prediction latency per requested compute-unit set (multi-array inputs only; placement not observable) | `coremltools`, `numpy` |
+| Core ML (`.mlmodel`, `.mlpackage`) | Neural-network / ML Program structure and available specification metadata | macOS prediction latency per requested compute-unit set (multi-array and fixed-size image inputs; placement not observable) | `coremltools`, `numpy`; `Pillow` for image inputs |
 | Safetensors (`.safetensors`) | Tensor metadata, storage, supported weight samples; no execution graph | Not applicable | Python standard library |
 | PyTorch whole-model pickle / TorchScript, arbitrary pickle/joblib checkpoints | Not loaded; export to ONNX or safetensors | Not implemented | — |
 
@@ -127,6 +127,10 @@ python -m mlmonitor neuron examples/generated/tiny-branch.onnx --node node-0 --i
 Generate actual small fixtures with `python examples/make_models.py --onnx`, or use `python examples/export_pytorch.py` to save a PyTorch state dictionary and export its graph. See [examples](examples/README.md). Node identifiers come from the analysis report; use that report's `nodes[].id` when inspecting your own model.
 Generate a sharded Hugging Face fixture and a quantized GGUF fixture with `python examples/make_huggingface_gguf.py --gguf`.
 
+## Size limits
+
+Static inspection rejects single files over 512 MiB (ONNX, PyTorch, Keras, TensorFlow, TFLite); store large ONNX weights as external data, and use safetensors for large PyTorch weights. Safetensors and GGUF read headers only, so multi-GiB files analyze in well under a second. Single-unit weight inspection reads one row or channel: from memory-mapped external data, or from raw bytes already held by the parsed `.onnx`. Tensors stored in ONNX typed fields (not raw bytes) above 64 million elements are refused. The analyzer test suite has loose time and memory budgets for these paths (`analyzer/tests/test_scale_budget.py`).
+
 ## Measurement limits
 
 Static operation counts and tensor sizes are estimates, not measured latency or peak memory. Unknown shapes and unsupported operators limit coverage. Provider availability is distinct from actual operator placement; the profiler shows the provider information present in ONNX Runtime's trace. Wall-clock latency excludes three warmup runs; per-operator trace totals include warmup. Profiling overhead and output materialization affect timings. TFLite and Core ML benchmarks report end-to-end latency only; they carry no operator breakdown or placement evidence. Sampled GPU utilization comes from vendor utilities (see Resource telemetry). This version does not read Neural Engine utilization, energy, or Core ML compute plans. Synthetic benchmark inputs do not validate model accuracy.
@@ -141,7 +145,9 @@ npm run check
 npm test
 python -m unittest discover -s analyzer/tests -v
 npx playwright install chromium
-npm run test:ui
+npm run test:ui        # bundle against injected fixtures
+npm run test:ui:real   # bundle against the real analyzer (ONNX benchmark, 400-node graph, TFLite/Core ML)
+npm run test:host      # extension inside a real VS Code (downloads it on first run)
 ```
 
 Install the optional analyzer extras to run ONNX integration coverage; dependency-free tests remain usable without them.

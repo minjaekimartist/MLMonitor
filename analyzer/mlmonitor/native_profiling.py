@@ -131,6 +131,14 @@ def coreml_profiles_available():
     return hasattr(ct, 'ComputeUnit') and hasattr(ct, 'models')
 
 
+def _pillow():
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise AnalysisError('Core ML image inputs need Pillow in the analyzer environment (python -m pip install Pillow).') from exc
+    return Image
+
+
 def profile_coreml(path, iterations, shapes, provider):
     if provider not in COREML_PROVIDERS:
         raise AnalysisError('Choose one of: ' + ', '.join(COREML_PROVIDERS))
@@ -146,8 +154,24 @@ def profile_coreml(path, iterations, shapes, provider):
     dtypes = {65568: np.float32, 65552: np.float16, 65600: np.float64, 131104: np.int32}
     feed, used, total = {}, {}, 0
     for feature in spec.description.input:
-        if feature.type.WhichOneof('Type') != 'multiArrayType':
-            raise AnalysisError(f'Input {feature.name} is not a multi-array; image and other feature types are not supported by synthetic benchmarking.')
+        kind = feature.type.WhichOneof('Type')
+        if kind == 'imageType':
+            image = feature.type.imageType
+            if not image.width or not image.height or image.WhichOneof('SizeFlexibility') is not None:
+                raise AnalysisError(f'Input {feature.name} accepts flexible image sizes; only fixed-size image inputs are benchmarked.')
+            Image = _pillow()
+            space = type(image).ColorSpace.Name(image.colorSpace)
+            mode = {'GRAYSCALE': 'L', 'RGB': 'RGB', 'BGR': 'RGB'}.get(space)  # all-zero pixels, so channel order is irrelevant
+            if mode is None:
+                raise AnalysisError(f'Unsupported image color space {space} for {feature.name}.')
+            total += image.width * image.height * len(mode)
+            if total > MAX_INPUT_BYTES:
+                raise AnalysisError('Synthetic inputs exceed the 256 MiB allocation limit.')
+            used[feature.name] = [image.height, image.width]
+            feed[feature.name] = Image.new(mode, (image.width, image.height))
+            continue
+        if kind != 'multiArrayType':
+            raise AnalysisError(f'Input {feature.name} is a {kind} feature; only multi-array and fixed-size image inputs are benchmarked.')
         array = feature.type.multiArrayType
         dtype = dtypes.get(array.dataType)
         if dtype is None:
@@ -168,7 +192,7 @@ def profile_coreml(path, iterations, shapes, provider):
     except Exception as exc:
         raise AnalysisError(f'Core ML prediction failed: {str(exc)[:600]}') from exc
     return {'provider': provider, 'iterations': iterations, 'warmup': WARMUP, 'latencyMs': latency, 'throughput': throughput, 'inputShapes': used, 'telemetry': telemetry, 'nodes': [], 'notes': [
-        'Synthetic all-zero inputs benchmark execution only; no model accuracy is evaluated.',
+        'Synthetic all-zero inputs (black images for image features) benchmark execution only; no model accuracy is evaluated.',
         f'Requested compute units: {COREML_PROVIDERS[provider][0]}. Core ML decides placement at load time; this is a request, not evidence of where operations ran.',
         'Latency is wall-clock time of MLModel.predict, including Python marshalling of inputs and outputs. Three warmup runs are excluded; the first load/compile cost is excluded.',
         'No operator breakdown or hardware counters are available through this API; use Xcode Instruments or a Core ML compute plan for device attribution.',

@@ -84,6 +84,17 @@ def _external_view(onnx, tensor, base_dir):
     return np.memmap(file, dtype=dtype, mode='r', offset=offset, shape=tuple(tensor.dims))
 
 
+def _raw_view(onnx, tensor):
+    """Zero-copy view of raw_data already held by the parsed model; avoids to_array's full copy."""
+    if tensor.data_location == onnx.TensorProto.EXTERNAL or not tensor.raw_data:
+        return None
+    np = dependency('numpy', 'onnx')
+    dtype = np.dtype(onnx.helper.tensor_dtype_to_np_dtype(tensor.data_type))
+    if dtype.kind not in 'fiu' or len(tensor.raw_data) != math.prod(tensor.dims) * dtype.itemsize:
+        return None
+    return np.frombuffer(tensor.raw_data, dtype=dtype.newbyteorder('<')).reshape(tuple(tensor.dims))
+
+
 def onnx_neuron(path, node_id, index):
     onnx, model = load_onnx(path)
     pos = _index(node_id)
@@ -97,8 +108,10 @@ def onnx_neuron(path, node_id, index):
     dims = list(tensor.dims)
     array = _external_view(onnx, tensor, path.parent)
     if array is None:
+        array = _raw_view(onnx, tensor)
+    if array is None:
         if math.prod(dims) > 64_000_000:
-            raise AnalysisError('Weight tensor exceeds the 64-million-element unit-inspection limit for weights stored inside the .onnx file. Store large weights as ONNX external data to inspect single units without loading the whole tensor.')
+            raise AnalysisError('This tensor is stored in a typed field rather than raw bytes and exceeds the 64-million-element conversion limit. Re-save the model with raw tensor data or as ONNX external data to inspect single units.')
         array = onnx.numpy_helper.to_array(tensor, base_dir=str(path.parent))
     attrs = {a.name: onnx.helper.get_attribute_value(a) for a in node.attribute}
     if node.op_type == 'Conv':

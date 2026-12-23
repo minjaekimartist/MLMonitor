@@ -7,6 +7,8 @@ import { resolve, join, delimiter } from 'node:path';
 const port = Number(process.env.PORT || 4173);
 const python = process.env.MLMONITOR_PYTHON || 'python3';
 const root = resolve('.');
+// Opt-in: serve one fixed model through the real analyzer instead of the demo. The browser cannot choose the path.
+const model = process.env.MLMONITOR_PREVIEW_MODEL ? resolve(process.env.MLMONITOR_PREVIEW_MODEL) : undefined;
 function analyze(args) {
   return new Promise((resolveResult, reject) => {
     const child = spawn(python, ['-m', 'mlmonitor', ...args], { env: { ...process.env, PYTHONPATH: [join(root, 'analyzer'), process.env.PYTHONPATH].filter(Boolean).join(delimiter) } });
@@ -29,7 +31,16 @@ const server = http.createServer(async (req, res) => {
       let body = ''; for await (const chunk of req) { body += chunk; if (body.length > 10000) throw new Error('Message too large'); }
       const message = JSON.parse(body);
       let data;
-      if (message.type === 'demo' || message.type === 'open') data = { type: 'report', report: await analyze(['demo']) };
+      if (model && (message.type === 'demo' || message.type === 'open')) data = { type: 'report', report: await analyze(['analyze', model]) };
+      else if (model && message.type === 'neuron') data = { type: 'neuron', result: await analyze(['neuron', model, '--node', String(message.nodeId), '--index', String(Number(message.index))]) };
+      else if (model && message.type === 'profile') {
+        const shapes = JSON.stringify(message.shapes ?? {});
+        const args = ['profile', model, '--provider', String(message.provider), '--iterations', String(Number(message.iterations)), '--shapes', shapes, '--device-id', String(Number(message.deviceId ?? 0)), ...(message.allowCpuFallback === false ? ['--no-cpu-fallback'] : [])];
+        const report = await analyze(['analyze', model]);
+        report.profile = await analyze(args);
+        data = { type: 'report', report };
+      }
+      else if (message.type === 'demo' || message.type === 'open') data = { type: 'report', report: await analyze(['demo']) };
       else if (message.type === 'compare') data = { type: 'report', report: await analyze(['demo']), comparison: await analyze(['analyze', join(root, 'examples/generated/tiny-branch.onnx')]) };
       else if (message.type === 'neuron') data = { type: 'neuron', result: await analyze(['neuron', 'demo', '--node', message.nodeId, '--index', String(message.index)]) };
       else if (message.type === 'profile') data = { type: 'error', message: 'Use the installed extension or CLI to profile a model file.' };
