@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Windows: the analyzer no longer crashes on import (`resource` is POSIX-only), peak memory uses `GetProcessMemoryInfo`, large-tensor column reads fall back to seek+read where `os.pread` is missing, and the default interpreter is `python` instead of `python3`. A Windows CI job runs the analyzer tests.
+
 ## 0.3.0
 
 - Graph view pages through large models and recenters on the selected layer instead of showing only the first 120 operations.

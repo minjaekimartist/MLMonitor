@@ -85,6 +85,9 @@ def _external_view(onnx, tensor, base_dir):
     return np.memmap(file, dtype=dtype, mode='r', offset=offset, shape=tuple(tensor.dims))
 
 
+_HAS_PREAD = hasattr(os, 'pread')
+
+
 def _column(array, index):
     """One column of a memory-mapped matrix via pread: one element per row, no page-cache mapping.
 
@@ -97,16 +100,26 @@ def _column(array, index):
     rows, cols = array.shape
     size = array.itemsize
     out = np.empty(rows, dtype=array.dtype)
-    fd = os.open(array.filename, os.O_RDONLY)
-    try:
+    with open(array.filename, 'rb', buffering=0) as handle:
+        read_at = _reader(handle)
         for row in range(rows):
-            data = os.pread(fd, size, array.offset + (row * cols + index) * size)
+            data = read_at(size, array.offset + (row * cols + index) * size)
             if len(data) != size:
                 raise AnalysisError('External data file ended before the selected column.')
             out[row] = np.frombuffer(data, dtype=array.dtype)[0]
-    finally:
-        os.close(fd)
     return out
+
+
+def _reader(handle):
+    """read(size, offset) over an unbuffered file: os.pread where it exists (POSIX), seek+read on Windows."""
+    if _HAS_PREAD:
+        fd = handle.fileno()
+        return lambda size, offset: os.pread(fd, size, offset)
+
+    def read_at(size, offset):
+        handle.seek(offset)
+        return handle.read(size)
+    return read_at
 
 
 def _raw_view(onnx, tensor):
