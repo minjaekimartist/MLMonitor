@@ -34,6 +34,8 @@ ONNX Runtime emits timing traces with operator data; see its [profiling document
 
 CUDA, MIGraphX and legacy ROCm requests pass the selected `device_id` to the execution provider. Session initialization retries are disabled, and a missing requested provider is rejected. With CPU fallback disabled, the analyzer also sets `session.disable_cpu_ep_fallback` and rejects traces containing CPU operator execution. `placement.verified` means the requested provider appeared in trace events; absent evidence is reported as unverified. GPU identity/VRAM/driver discovery and advertised runtime availability are separate fields, neither of which establishes model placement. GPU latency includes host/device transfers and output materialization.
 
+TFLite and Core ML benchmarks (`native_profiling.py`) time wall-clock inference with synthetic all-zero inputs. TFLite runs the CPU interpreter; the Python API exposes neither per-operator timings nor delegate placement, so the report has no operator rows and no `placement` field. Core ML runs `MLModel.predict` for one requested compute-unit set (CPU, CPU+GPU, CPU+Neural Engine, all); Core ML chooses placement itself, so a request is not evidence of where operations ran. Dynamic input dimensions need explicit shapes, as with ONNX.
+
 Core ML static inspection reads a specification. The configured or available compute units do not prove where an operation executes. Apple provides separate [model utilities and compute-plan APIs](https://apple.github.io/coremltools/docs-guides/source/mlmodel-utilities.html); this version does not claim Core ML device placement or hardware-counter measurements.
 
 ## Model interpretation

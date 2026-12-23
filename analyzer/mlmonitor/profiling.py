@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .common import AnalysisError, checked_path, dependency
 from .formats import load_onnx
+from .telemetry import Telemetry
 from .backends import GPU_PROVIDERS, provider_setup, unavailable_provider_message
 
 MAX_INPUT_BYTES = 256 * 1024 * 1024
@@ -17,14 +18,20 @@ MAX_INPUT_BYTES = 256 * 1024 * 1024
 
 def profile(value, provider='CPUExecutionProvider', iterations=20, shapes=None, device_id=0, allow_cpu_fallback=True):
     path = checked_path(value)
-    if path.suffix.lower() != '.onnx':
-        raise AnalysisError('Runtime profiling currently supports ONNX. Export your PyTorch or Core ML model to ONNX first.')
+    suffix = path.suffix.lower()
+    if suffix not in {'.onnx', '.tflite', '.mlmodel', '.mlpackage'}:
+        raise AnalysisError('Runtime profiling supports ONNX, TFLite and Core ML. Export other formats to ONNX first.')
     if type(iterations) is not int or not 1 <= iterations <= 200:
         raise AnalysisError('Iterations must be an integer from 1 to 200.')
     if shapes is None:
         shapes = {}
     if not isinstance(shapes, dict):
         raise AnalysisError('Input shapes must be a JSON object keyed by input tensor name.')
+    if suffix != '.onnx':
+        from . import native_profiling
+        if suffix == '.tflite':
+            return native_profiling.profile_tflite(path, iterations, shapes, provider)
+        return native_profiling.profile_coreml(path, iterations, shapes, provider)
     requested_providers, provider_options = provider_setup(provider, device_id, allow_cpu_fallback)
     load_onnx(path)  # Validate external-data paths before handing the model to a runtime.
     np = dependency('numpy', 'profile')
@@ -78,10 +85,11 @@ def profile(value, provider='CPUExecutionProvider', iterations=20, shapes=None, 
         for _ in range(warmup):
             session.run(None, feed)
         latencies = []
-        for _ in range(iterations):
-            start = time.perf_counter_ns()
-            session.run(None, feed)
-            latencies.append((time.perf_counter_ns() - start) / 1_000_000)
+        with Telemetry(provider, device_id) as telemetry:
+            for _ in range(iterations):
+                start = time.perf_counter_ns()
+                session.run(None, feed)
+                latencies.append((time.perf_counter_ns() - start) / 1_000_000)
         trace_path = session.end_profiling()
         trace = json.loads(Path(trace_path).read_text())
         totals = defaultdict(lambda: {'totalMs': 0.0, 'calls': 0})
@@ -113,4 +121,4 @@ def profile(value, provider='CPUExecutionProvider', iterations=20, shapes=None, 
             notes.append(f'The trace does not confirm execution on {provider}. A configured provider is not evidence that it executed this model; missing trace events also prevent verification.')
         if cpu_fallback:
             notes.append('CPU execution was observed for this accelerator request. Review operator placement before attributing end-to-end latency to the selected GPU.')
-        return {'provider': provider, 'deviceId': device_id, 'allowCpuFallback': allow_cpu_fallback, 'providerOptions': provider_options, 'placement': {'requestedProvider': provider, 'observedProviders': observed, 'cpuFallback': cpu_fallback, 'verified': verified}, 'iterations': iterations, 'warmup': warmup, 'latencyMs': {'mean': mean, 'median': statistics.median(latencies), 'p95': ordered[max(0, math.ceil(.95 * len(ordered)) - 1)], 'min': min(latencies), 'max': max(latencies)}, 'throughput': 1000 / mean if mean else 0, 'inputShapes': used_shapes, 'nodes': [{'name': name, 'opType': op, 'provider': actual, **stats} for (name, op, actual), stats in sorted(totals.items(), key=lambda item: item[1]['totalMs'], reverse=True)], 'notes': notes}
+        return {'provider': provider, 'deviceId': device_id, 'allowCpuFallback': allow_cpu_fallback, 'providerOptions': provider_options, 'placement': {'requestedProvider': provider, 'observedProviders': observed, 'cpuFallback': cpu_fallback, 'verified': verified}, 'iterations': iterations, 'warmup': warmup, 'latencyMs': {'mean': mean, 'median': statistics.median(latencies), 'p95': ordered[max(0, math.ceil(.95 * len(ordered)) - 1)], 'min': min(latencies), 'max': max(latencies)}, 'throughput': 1000 / mean if mean else 0, 'inputShapes': used_shapes, 'telemetry': telemetry.result, 'nodes': [{'name': name, 'opType': op, 'provider': actual, **stats} for (name, op, actual), stats in sorted(totals.items(), key=lambda item: item[1]['totalMs'], reverse=True)], 'notes': notes}

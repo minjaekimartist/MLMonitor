@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mlmonitor-analyzer"
-version = "0.2.0"
+version = "0.3.0"
 description = "Local, inspectable model analysis for ML Monitor"
 requires-python = ">=3.10"
 dependencies = []
@@ -14,7 +14,7 @@ pytorch = ["torch>=2.6,<3"]
 onnx = ["onnx>=1.16,<2"]
 profile = ["onnx>=1.16,<2", "onnxruntime>=1.18,<2", "numpy>=1.26"]
 runtime = ["onnx>=1.16,<2", "onnxruntime>=1.18,<2", "numpy>=1.26"]
-coreml = ["coremltools>=8,<10"]
+coreml = ["coremltools>=8,<10", "numpy>=1.26", "Pillow>=10"]
 gguf = ["gguf>=0.19,<1"]
 keras = ["h5py>=3.11,<4"]
 tensorflow = ["tensorflow>=2.16,<3"]

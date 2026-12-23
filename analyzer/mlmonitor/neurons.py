@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import os
 import statistics
 import struct
 
@@ -65,6 +66,60 @@ def safetensors_neuron(path, node_id, index):
     return neuron_result(node_id, index, values, label='Tensor row', formula='row = weights[index, ...]', notes=['This weights-only artifact does not specify which tensor axis represents an output neuron. A row is shown along the first axis; no forward computation is inferred.'])
 
 
+def _external_view(onnx, tensor, base_dir):
+    """Memory-map an ONNX external-data tensor so only the touched rows are read. None if not external."""
+    if tensor.data_location != onnx.TensorProto.EXTERNAL:
+        return None
+    np = dependency('numpy', 'onnx')
+    entries = {e.key: e.value for e in tensor.external_data}
+    dtype = np.dtype(onnx.helper.tensor_dtype_to_np_dtype(tensor.data_type))
+    if dtype.kind not in 'fiu' or 'location' not in entries:
+        return None
+    file = (base_dir / entries['location']).resolve()
+    if base_dir.resolve() not in file.parents:  # load_onnx validates this too; keep the view self-contained.
+        raise AnalysisError('External data must stay inside the model directory.')
+    offset = int(entries.get('offset', 0))
+    count = math.prod(tensor.dims)
+    if offset < 0 or offset + count * dtype.itemsize > file.stat().st_size:
+        raise AnalysisError('External data file is shorter than the tensor requires.')
+    return np.memmap(file, dtype=dtype, mode='r', offset=offset, shape=tuple(tensor.dims))
+
+
+def _column(array, index):
+    """One column of a memory-mapped matrix via pread: one element per row, no page-cache mapping.
+
+    Slicing a mapped column touches a page per row and Linux fault-around maps neighbours too, so resident
+    memory approaches the whole tensor. Plain arrays are sliced directly.
+    """
+    np = dependency('numpy', 'onnx')
+    if not (isinstance(array, np.memmap) and array.ndim == 2 and array.flags.c_contiguous):
+        return array[:, index]
+    rows, cols = array.shape
+    size = array.itemsize
+    out = np.empty(rows, dtype=array.dtype)
+    fd = os.open(array.filename, os.O_RDONLY)
+    try:
+        for row in range(rows):
+            data = os.pread(fd, size, array.offset + (row * cols + index) * size)
+            if len(data) != size:
+                raise AnalysisError('External data file ended before the selected column.')
+            out[row] = np.frombuffer(data, dtype=array.dtype)[0]
+    finally:
+        os.close(fd)
+    return out
+
+
+def _raw_view(onnx, tensor):
+    """Zero-copy view of raw_data already held by the parsed model; avoids to_array's full copy."""
+    if tensor.data_location == onnx.TensorProto.EXTERNAL or not tensor.raw_data:
+        return None
+    np = dependency('numpy', 'onnx')
+    dtype = np.dtype(onnx.helper.tensor_dtype_to_np_dtype(tensor.data_type))
+    if dtype.kind not in 'fiu' or len(tensor.raw_data) != math.prod(tensor.dims) * dtype.itemsize:
+        return None
+    return np.frombuffer(tensor.raw_data, dtype=dtype.newbyteorder('<')).reshape(tuple(tensor.dims))
+
+
 def onnx_neuron(path, node_id, index):
     onnx, model = load_onnx(path)
     pos = _index(node_id)
@@ -76,9 +131,13 @@ def onnx_neuron(path, node_id, index):
         raise AnalysisError('Unit inspection supports Conv, Gemm, and MatMul with a constant second input.')
     tensor = initializers[node.input[1]]
     dims = list(tensor.dims)
-    if math.prod(dims) > 64_000_000:
-        raise AnalysisError('Weight tensor exceeds the 64-million-element unit-inspection limit.')
-    array = onnx.numpy_helper.to_array(tensor, base_dir=str(path.parent))
+    array = _external_view(onnx, tensor, path.parent)
+    if array is None:
+        array = _raw_view(onnx, tensor)
+    if array is None:
+        if math.prod(dims) > 64_000_000:
+            raise AnalysisError('This tensor is stored in a typed field rather than raw bytes and exceeds the 64-million-element conversion limit. Re-save the model with raw tensor data or as ONNX external data to inspect single units.')
+        array = onnx.numpy_helper.to_array(tensor, base_dir=str(path.parent))
     attrs = {a.name: onnx.helper.get_attribute_value(a) for a in node.attribute}
     if node.op_type == 'Conv':
         if array.ndim < 3:
@@ -94,7 +153,7 @@ def onnx_neuron(path, node_id, index):
         rows = array.shape[0] if transposed else array.shape[1]
         if not 0 <= index < rows:
             raise AnalysisError(f'Output unit index must be between 0 and {rows - 1}.')
-        values = array[index, :] if transposed else array[:, index]
+        values = array[index, :] if transposed else _column(array, index)
         label, formula = 'Output unit', 'z = α Σᵢ wᵢ xᵢ + β b'
     bias = None
     notes = ['Weight values are raw coefficients. Gemm alpha/beta scaling is described in the layer attributes.', 'Statistics describe one output unit/channel; they are not activation statistics or feature attribution.']

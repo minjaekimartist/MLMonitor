@@ -1,6 +1,8 @@
 # MLMonitor
 
-A local model explorer and compute analyzer for VS Code. Inspect Hugging Face bundles, GGUF quantization, PyTorch checkpoints, ONNX graphs, Keras, TensorFlow, TFLite, and Core ML. Measure ONNX inference using CPU, NVIDIA CUDA, or AMD ROCm execution providers.
+A local model explorer and compute analyzer for VS Code. Inspect Hugging Face bundles, GGUF quantization, PyTorch checkpoints, ONNX graphs, Keras, TensorFlow, TFLite, and Core ML. Measure ONNX inference using CPU, NVIDIA CUDA, or AMD ROCm execution providers, TFLite on its CPU interpreter, and Core ML across compute-unit requests on macOS.
+
+![Model overview with architecture graph and operation inspector](docs/images/overview.png)
 
 The extension handles the interface. A separate Python process handles model parsing and profiling, so heavy ML libraries stay outside VS Code's extension host. The analyzer also works as a standalone CLI.
 
@@ -26,10 +28,10 @@ To install a local build in your regular VS Code instance:
 
 ```sh
 npm run package
-code --install-extension mlmonitor-0.2.0.vsix
+code --install-extension mlmonitor-0.3.0.vsix
 ```
 
-You can also use **Extensions → … → Install from VSIX…**. No Marketplace publication is required.
+You can also use **Extensions → … → Install from VSIX…**. No Marketplace publication is required. Maintainers: see [publishing](docs/publishing.md).
 
 ## Explore a model
 
@@ -51,8 +53,8 @@ Use **MLMonitor: Open Model Folder** for a local Hugging Face bundle or TensorFl
 | GGUF v2/v3 (`.gguf`) | Architecture metadata, tensor shapes, quantization types, logical element counts, exact packed tensor bytes; selected split only | Native llama.cpp profiling is not implemented | `gguf` |
 | Keras (`.keras`, `.h5`, `.hdf5`, unzipped model directory) | Serialized layer config/connectivity and available HDF5 weight metadata; weights-only files have no graph | Export to ONNX first | `h5py` for weights; ZIP/config parsing uses standard library |
 | TensorFlow GraphDef (`.pb`) / SavedModel directory | Protobuf operations, constants, signatures, and function components; SavedModel variable checkpoint weights are excluded | Export to ONNX first | `tensorflow` |
-| TFLite (`.tflite`) | Subgraph operations, IO, constant buffers and quantization metadata | Native delegate profiling is not implemented | `tflite`, `flatbuffers` |
-| Core ML (`.mlmodel`, `.mlpackage`) | Neural-network / ML Program structure and available specification metadata | Not implemented | `coremltools` |
+| TFLite (`.tflite`) | Subgraph operations, IO, constant buffers and quantization metadata | CPU interpreter latency (no per-operator timing, no delegates) | `tflite`, `flatbuffers`; `tensorflow`, `ai-edge-litert` or `tflite-runtime` and `numpy` to benchmark |
+| Core ML (`.mlmodel`, `.mlpackage`) | Neural-network / ML Program structure and available specification metadata | macOS prediction latency per requested compute-unit set (multi-array and fixed-size image inputs; placement not observable) | `coremltools`, `numpy`; `Pillow` for image inputs |
 | Safetensors (`.safetensors`) | Tensor metadata, storage, supported weight samples; no execution graph | Not applicable | Python standard library |
 | PyTorch whole-model pickle / TorchScript, arbitrary pickle/joblib checkpoints | Not loaded; export to ONNX or safetensors | Not implemented | — |
 
@@ -92,6 +94,21 @@ python -m mlmonitor profile examples/generated/tiny-branch.onnx \
 
 Disabling CPU fallback rejects unsupported CPU placement instead of silently treating it as GPU execution. Inventory indices can differ from runtime-visible device IDs when device-visibility environment variables remap GPUs. End-to-end latency includes host/device transfers, output copies and profiling overhead. These are ONNX execution backends; Hugging Face and GGUF inspection does not execute Transformers or llama.cpp.
 
+## Validating a GPU host
+
+CUDA and ROCm paths can only be proven on a machine with that hardware. Run the self-check there:
+
+```sh
+python -m mlmonitor doctor --provider CUDAExecutionProvider --device-id 0
+python -m mlmonitor doctor --provider MIGraphXExecutionProvider --device-id 0
+```
+
+It benchmarks a generated MatMul chain with CPU fallback disabled and prints one pass/fail line per layer: runtime provider listed, GPU inventory, requested device present, benchmark completes, trace confirms the provider ran operators, and vendor telemetry returned GPU utilization. The process exits non-zero when any check fails, so it can gate a self-hosted CI job. The NVIDIA path (`nvidia-smi`) and the AMD paths (`amd-smi`, `rocm-smi`) are covered by parser tests on sample output; they have not been run against physical GPUs by the project's maintainers, so a failing check on real hardware is a useful bug report.
+
+## Resource telemetry
+
+Each benchmark also samples resource use during the measured runs: analyzer-process CPU percent, peak process memory, and, for GPU providers, device utilization and memory from `nvidia-smi` or `amd-smi`/`rocm-smi`. Runs shorter than about a quarter second yield one coarse CPU reading (none under 50 ms) and no GPU samples; use more iterations or larger inputs. GPU figures cover the whole device, including other processes, and utilization means kernels were running, not that the chip was saturated. macOS GPU and Neural Engine counters need root (`powermetrics`) and are not collected.
+
 ## Standalone analyzer
 
 Commands print JSON for automation or use outside the editor:
@@ -110,9 +127,13 @@ python -m mlmonitor neuron examples/generated/tiny-branch.onnx --node node-0 --i
 Generate actual small fixtures with `python examples/make_models.py --onnx`, or use `python examples/export_pytorch.py` to save a PyTorch state dictionary and export its graph. See [examples](examples/README.md). Node identifiers come from the analysis report; use that report's `nodes[].id` when inspecting your own model.
 Generate a sharded Hugging Face fixture and a quantized GGUF fixture with `python examples/make_huggingface_gguf.py --gguf`.
 
+## Size limits
+
+Static inspection rejects single files over 512 MiB (ONNX, PyTorch, Keras, TensorFlow, TFLite); store large ONNX weights as external data, and use safetensors for large PyTorch weights. Safetensors and GGUF read headers only, so multi-GiB files analyze in well under a second. Single-unit weight inspection reads one row or channel: from memory-mapped external data, or from raw bytes already held by the parsed `.onnx`. Tensors stored in ONNX typed fields (not raw bytes) above 64 million elements are refused. The analyzer test suite has loose time and memory budgets for these paths (`analyzer/tests/test_scale_budget.py`).
+
 ## Measurement limits
 
-Static operation counts and tensor sizes are estimates, not measured latency or peak memory. Unknown shapes and unsupported operators limit coverage. Provider availability is distinct from actual operator placement; the profiler shows the provider information present in ONNX Runtime's trace. Wall-clock latency excludes three warmup runs; per-operator trace totals include warmup. Profiling overhead and output materialization affect timings. This version does not read GPU utilization counters, Neural Engine utilization, energy, or Core ML compute plans. Synthetic benchmark inputs do not validate model accuracy.
+Static operation counts and tensor sizes are estimates, not measured latency or peak memory. Unknown shapes and unsupported operators limit coverage. Provider availability is distinct from actual operator placement; the profiler shows the provider information present in ONNX Runtime's trace. Wall-clock latency excludes three warmup runs; per-operator trace totals include warmup. Profiling overhead and output materialization affect timings. TFLite and Core ML benchmarks report end-to-end latency only; they carry no operator breakdown or placement evidence. Sampled GPU utilization comes from vendor utilities (see Resource telemetry). This version does not read Neural Engine utilization, energy, or Core ML compute plans. Synthetic benchmark inputs do not validate model accuracy.
 
 Models stay local. PyTorch inspection uses the restricted tensor loader and rejects unsupported model objects; it does not execute your model's Python code. To inspect a PyTorch forward graph, export it to ONNX from your own trusted model definition and example inputs. See [architecture and measurement limits](docs/architecture.md) for the process boundary, definitions, and interpretation limits.
 Hugging Face inspection reads local configuration and safetensors headers without importing Transformers or custom model code. GGUF uses a memory-mapped reader without dequantizing tensors. Keras configuration is parsed without deserializing layer classes, and TensorFlow/TFLite graphs are inspected without running them.
@@ -124,7 +145,9 @@ npm run check
 npm test
 python -m unittest discover -s analyzer/tests -v
 npx playwright install chromium
-npm run test:ui
+npm run test:ui        # bundle against injected fixtures
+npm run test:ui:real   # bundle against the real analyzer (ONNX benchmark, 400-node graph, TFLite/Core ML)
+npm run test:host      # extension inside a real VS Code (downloads it on first run)
 ```
 
 Install the optional analyzer extras to run ONNX integration coverage; dependency-free tests remain usable without them.

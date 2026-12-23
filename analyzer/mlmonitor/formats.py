@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import importlib.util
+
 import json
 import math
 import struct
@@ -215,6 +217,14 @@ def coreml_feature(feature):
     return {'name': feature.name, 'shape': [None], 'dtype': kind or 'unknown'}
 
 
+def _coreml_benchmarkable(feature):
+    kind = feature.type.WhichOneof('Type')
+    if kind == 'multiArrayType':
+        return True
+    image = feature.type.imageType
+    return kind == 'imageType' and bool(image.width and image.height) and image.WhichOneof('SizeFlexibility') is None and importlib.util.find_spec('PIL') is not None
+
+
 def analyze_coreml(path):
     ct = dependency('coremltools', 'coreml')
     # load_spec parses protobuf/package metadata without compiling or executing a model.
@@ -290,7 +300,12 @@ def analyze_coreml(path):
                     producers[tensor] = identifier
     else:
         warnings.append(f'Core ML model type {kind} is recognized but layer extraction is not yet supported.')
-    return report(path, 'Core ML', nodes, inputs, outputs, edges, list(dict.fromkeys(warnings)), weights, spec.description.metadata.author, spec.description.metadata.shortDescription)
+    result = report(path, 'Core ML', nodes, inputs, outputs, edges, list(dict.fromkeys(warnings)), weights, spec.description.metadata.author, spec.description.metadata.shortDescription)
+    from .native_profiling import COREML_PROVIDERS, coreml_profiles_available
+    runnable = coreml_profiles_available() and all(_coreml_benchmarkable(f) for f in spec.description.input)
+    result['capabilities'].update(profiling=runnable, profileProviders=[{'provider': key, 'label': label} for key, (_, label) in COREML_PROVIDERS.items()] if runnable else [],
+        reason='Core ML static inspection. Prediction latency can be benchmarked per requested compute-unit set on macOS; device placement is not observable.' if runnable else 'Core ML static inspection. Prediction benchmarks need macOS, coremltools and multi-array or fixed-size image inputs (the latter need Pillow).')
+    return result
 
 
 def analyze(value):

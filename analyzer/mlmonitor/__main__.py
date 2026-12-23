@@ -20,6 +20,10 @@ def parser():
     profile.add_argument('--shapes', default='{}', help='JSON map from input name to concrete dimensions')
     profile.add_argument('--device-id', type=int, default=0, help='Runtime-visible CUDA/ROCm/MIGraphX GPU index (default: 0)')
     profile.add_argument('--no-cpu-fallback', action='store_true', help='Reject accelerator sessions requiring CPU operators')
+    doctor = commands.add_parser('doctor', help='Validate a provider and its telemetry end to end on this machine')
+    doctor.add_argument('--provider', default='CPUExecutionProvider')
+    doctor.add_argument('--device-id', type=int, default=0)
+    doctor.add_argument('--iterations', type=int, default=50)
     neuron = commands.add_parser('neuron', help='Inspect an output unit/channel or stored tensor row')
     neuron.add_argument('path')
     neuron.add_argument('--node', required=True)
@@ -44,11 +48,14 @@ def main(argv=None):
             elif args.command == 'profile':
                 from .profiling import profile
                 result = profile(args.path, args.provider, args.iterations, json.loads(args.shapes), args.device_id, not args.no_cpu_fallback)
+            elif args.command == 'doctor':
+                from .doctor import doctor
+                result = doctor(args.provider, args.device_id, args.iterations)
             else:
                 from .neurons import inspect
                 result = inspect('__demo__' if args.path == 'demo' else args.path, args.node, args.index)
         print(json.dumps(result, allow_nan=False, separators=(',', ':')))
-        return 0
+        return 0 if args.command != 'doctor' or result['passed'] else 2
     except Exception as exc:
         print(json.dumps({'error': str(exc), 'kind': type(exc).__name__}, allow_nan=False), file=sys.stderr)
         return 1

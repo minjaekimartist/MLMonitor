@@ -15,12 +15,18 @@ export interface Hardware {
   backends?: Array<{ id: string; label: string; provider: string; available: boolean; detail: string }>;
   devices?: Array<{ id: string; name: string; vendor: string; backend: string; memoryBytes: number | null; driver?: string; source: string }>;
 }
+export interface Telemetry {
+  intervalMs: number; durationMs: number; samples: number; peakRssBytes: number; notes: string[];
+  cpuProcessPercent: { mean: number; max: number } | null;
+  gpu: { source: string; samples: number; utilizationPercent: { mean: number; max: number } | null; memoryUsedBytes: { max: number } | null } | null;
+}
 export interface Profile {
   provider: string; iterations: number; warmup: number;
   latencyMs: { mean: number; median: number; p95: number; min: number; max: number };
   throughput: number; inputShapes: Record<string, number[]>;
   nodes: Array<{ name: string; opType: string; provider: string; totalMs: number; calls: number }>;
   notes: string[];
+  telemetry?: Telemetry;
   deviceId?: number; allowCpuFallback?: boolean; providerOptions?: Record<string, string>;
   placement?: { requestedProvider: string; observedProviders: string[]; cpuFallback: boolean; verified: boolean };
 }
@@ -32,7 +38,7 @@ export interface AnalysisReport {
   edges: Array<{ source: string; target: string; tensor: string }>;
   warnings: string[]; insights: Array<{ severity: 'info' | 'warning' | 'success'; title: string; detail: string }>;
   hardware: Hardware;
-  capabilities: { profiling: boolean; neuronInspection: boolean; reason?: string; graphAvailable?: boolean };
+  capabilities: { profiling: boolean; neuronInspection: boolean; reason?: string; graphAvailable?: boolean; profileProviders?: Array<{ provider: string; label: string }> };
   profile?: Profile;
 }
 export interface NeuronInspection {

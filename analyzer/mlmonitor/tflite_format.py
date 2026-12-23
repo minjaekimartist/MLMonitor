@@ -163,5 +163,8 @@ def _inspect(path, data, schema, model):
                 producers[index] = identifier
     warnings.append('Shared constant buffers are counted once in model totals. Packed/sparse tensor byte counts reflect stored buffers; parameter counts describe logical tensor shapes. Operator options are summarized, not fully decoded.')
     result = report(path, 'TFLite', nodes, inputs, outputs, edges, list(dict.fromkeys(warnings)), weights, producer='TensorFlow Lite', description=_decode(model.Description()))
-    result['capabilities'].update(graphAvailable=True, reason='Static TFLite inspection. Native delegate profiling is not available; export ONNX where supported for execution-provider benchmarks.')
+    from .native_profiling import TFLITE_PROVIDER, tflite_runnable
+    runnable = tflite_runnable()
+    result['capabilities'].update(graphAvailable=True, profiling=runnable, profileProviders=[{'provider': TFLITE_PROVIDER, 'label': 'TFLite CPU interpreter'}] if runnable else [],
+        reason='Static TFLite inspection. CPU interpreter latency can be benchmarked; per-operator timing and accelerator delegates are not available.' if runnable else 'Static TFLite inspection. Install tensorflow, ai-edge-litert or tflite-runtime, and numpy, to benchmark the CPU interpreter.')
     return result
