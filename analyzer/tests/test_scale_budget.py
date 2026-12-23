@@ -89,7 +89,7 @@ class OnnxScale(unittest.TestCase):
             del weights, graph
             result = measure('neuron', path)
         self.assertLess(result['seconds'], 15)
-        self.assertLess(result['peakBytes'], 230 * 1024 ** 2, 'one column must be read through a memory map, not the full 256 MiB tensor')
+        self.assertLess(result['peakBytes'], 160 * 1024 ** 2, 'one column must be read through a memory map, not the full 256 MiB tensor')
 
 
 if __name__ == '__main__':

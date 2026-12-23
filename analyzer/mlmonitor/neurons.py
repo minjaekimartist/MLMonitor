@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import os
 import statistics
 import struct
 
@@ -84,6 +85,30 @@ def _external_view(onnx, tensor, base_dir):
     return np.memmap(file, dtype=dtype, mode='r', offset=offset, shape=tuple(tensor.dims))
 
 
+def _column(array, index):
+    """One column of a memory-mapped matrix via pread: one element per row, no page-cache mapping.
+
+    Slicing a mapped column touches a page per row and Linux fault-around maps neighbours too, so resident
+    memory approaches the whole tensor. Plain arrays are sliced directly.
+    """
+    np = dependency('numpy', 'onnx')
+    if not (isinstance(array, np.memmap) and array.ndim == 2 and array.flags.c_contiguous):
+        return array[:, index]
+    rows, cols = array.shape
+    size = array.itemsize
+    out = np.empty(rows, dtype=array.dtype)
+    fd = os.open(array.filename, os.O_RDONLY)
+    try:
+        for row in range(rows):
+            data = os.pread(fd, size, array.offset + (row * cols + index) * size)
+            if len(data) != size:
+                raise AnalysisError('External data file ended before the selected column.')
+            out[row] = np.frombuffer(data, dtype=array.dtype)[0]
+    finally:
+        os.close(fd)
+    return out
+
+
 def _raw_view(onnx, tensor):
     """Zero-copy view of raw_data already held by the parsed model; avoids to_array's full copy."""
     if tensor.data_location == onnx.TensorProto.EXTERNAL or not tensor.raw_data:
@@ -128,7 +153,7 @@ def onnx_neuron(path, node_id, index):
         rows = array.shape[0] if transposed else array.shape[1]
         if not 0 <= index < rows:
             raise AnalysisError(f'Output unit index must be between 0 and {rows - 1}.')
-        values = array[index, :] if transposed else array[:, index]
+        values = array[index, :] if transposed else _column(array, index)
         label, formula = 'Output unit', 'z = α Σᵢ wᵢ xᵢ + β b'
     bias = None
     notes = ['Weight values are raw coefficients. Gemm alpha/beta scaling is described in the layer attributes.', 'Statistics describe one output unit/channel; they are not activation statistics or feature attribution.']
