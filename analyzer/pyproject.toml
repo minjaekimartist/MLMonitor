@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mlmonitor-analyzer"
+version = "0.2.0"
+description = "Local, inspectable model analysis for ML Monitor"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+pytorch = ["torch>=2.6,<3"]
+onnx = ["onnx>=1.16,<2"]
+profile = ["onnx>=1.16,<2", "onnxruntime>=1.18,<2", "numpy>=1.26"]
+runtime = ["onnx>=1.16,<2", "onnxruntime>=1.18,<2", "numpy>=1.26"]
+coreml = ["coremltools>=8,<10"]
+gguf = ["gguf>=0.19,<1"]
+keras = ["h5py>=3.11,<4"]
+tensorflow = ["tensorflow>=2.16,<3"]
+tflite = ["tflite>=2.10,<3", "flatbuffers>=23"]
+cuda = ["onnx>=1.16,<2", "onnxruntime-gpu>=1.18,<2; sys_platform != 'darwin'", "numpy>=1.26"]
+# Install a compatible AMD ONNX Runtime build separately; its distribution varies by ROCm release.
+rocm = ["onnx>=1.16,<2", "numpy>=1.26"]
+all = ["torch>=2.6,<3", "onnx>=1.16,<2", "onnxruntime>=1.18,<2", "numpy>=1.26", "gguf>=0.19,<1", "h5py>=3.11,<4", "tensorflow>=2.16,<3", "tflite>=2.10,<3", "flatbuffers>=23", "coremltools>=8,<10; sys_platform == 'darwin'"]
+
+[project.scripts]
+mlmonitor = "mlmonitor.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["mlmonitor*"]

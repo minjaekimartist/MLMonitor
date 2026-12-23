@@ -1,0 +1,16 @@
+.vscode/**
+.github/**
+src/**
+webview/**
+test/**
+scripts/**
+node_modules/**
+**/__pycache__/**
+**/*.pyc
+**/*.egg-info/**
+.venv*/**
+dist/*.map
+tsconfig.json
+package-lock.json
+*.vsix
+artifacts/**

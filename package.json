@@ -1,0 +1,191 @@
+{
+  "name": "mlmonitor",
+  "displayName": "MLMonitor \u2014 Model & Compute Inspector",
+  "description": "Inspect Hugging Face, GGUF, ONNX, PyTorch, Keras, TensorFlow, TFLite and Core ML. Profile ONNX on CPU, CUDA and ROCm.",
+  "version": "0.2.0",
+  "publisher": "mlmonitor",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Data Science",
+    "Visualization",
+    "Machine Learning"
+  ],
+  "keywords": [
+    "onnx",
+    "pytorch",
+    "hugging face",
+    "gguf",
+    "cuda",
+    "rocm",
+    "keras",
+    "tensorflow",
+    "profiling"
+  ],
+  "icon": "media/icon.png",
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onCustomEditor:mlmonitor.model"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "MLMonitor launches your configured local Python interpreter to inspect models."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Analysis requires access to model files on the extension host's filesystem."
+    }
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "mlmonitor.open",
+        "title": "MLMonitor: Open Model"
+      },
+      {
+        "command": "mlmonitor.openPackage",
+        "title": "MLMonitor: Open Core ML Package"
+      },
+      {
+        "command": "mlmonitor.openFolder",
+        "title": "MLMonitor: Open Model Folder"
+      },
+      {
+        "command": "mlmonitor.openDemo",
+        "title": "MLMonitor: Explore Demo Model"
+      },
+      {
+        "command": "mlmonitor.analyzeFile",
+        "title": "Inspect with MLMonitor"
+      },
+      {
+        "command": "mlmonitor.compare",
+        "title": "MLMonitor: Compare Model"
+      },
+      {
+        "command": "mlmonitor.profile",
+        "title": "MLMonitor: Open Compute Profiler"
+      },
+      {
+        "command": "mlmonitor.export",
+        "title": "MLMonitor: Export Analysis Report"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "mlmonitor.analyzeFile",
+          "when": "resourceScheme == file && (resourceExtname == .pt || resourceExtname == .pth || resourceExtname == .bin || resourceExtname == .onnx || resourceExtname == .safetensors || resourceExtname == .gguf || resourceExtname == .keras || resourceExtname == .h5 || resourceExtname == .hdf5 || resourceExtname == .tflite || resourceExtname == .pb || resourceExtname == .mlmodel || resourceExtname == .mlpackage || resourceFilename == config.json || resourceFilename =~ /\\.safetensors\\.index\\.json$/ || explorerResourceIsFolder)",
+          "group": "navigation@8"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "mlmonitor.analyzeFile",
+          "when": "resourceScheme == file && (resourceExtname == .pt || resourceExtname == .pth || resourceExtname == .bin || resourceExtname == .onnx || resourceExtname == .safetensors || resourceExtname == .gguf || resourceExtname == .keras || resourceExtname == .h5 || resourceExtname == .hdf5 || resourceExtname == .tflite || resourceExtname == .pb || resourceExtname == .mlmodel || resourceExtname == .mlpackage || resourceFilename == config.json || resourceFilename =~ /\\.safetensors\\.index\\.json$/)",
+          "group": "navigation"
+        }
+      ]
+    },
+    "customEditors": [
+      {
+        "viewType": "mlmonitor.model",
+        "displayName": "MLMonitor Model Inspector",
+        "selector": [
+          {
+            "filenamePattern": "*.onnx"
+          },
+          {
+            "filenamePattern": "*.mlmodel"
+          },
+          {
+            "filenamePattern": "*.safetensors"
+          },
+          {
+            "filenamePattern": "*.pt"
+          },
+          {
+            "filenamePattern": "*.pth"
+          },
+          {
+            "filenamePattern": "*.bin"
+          },
+          {
+            "filenamePattern": "*.gguf"
+          },
+          {
+            "filenamePattern": "*.keras"
+          },
+          {
+            "filenamePattern": "*.h5"
+          },
+          {
+            "filenamePattern": "*.hdf5"
+          },
+          {
+            "filenamePattern": "*.tflite"
+          },
+          {
+            "filenamePattern": "*.pb"
+          },
+          {
+            "filenamePattern": "*.safetensors.index.json"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
+    "configuration": {
+      "title": "MLMonitor",
+      "properties": {
+        "mlmonitor.pythonPath": {
+          "type": "string",
+          "default": "python3",
+          "scope": "machine",
+          "description": "Python 3.10+ executable or absolute virtual environment interpreter path. Install optional analyzer dependencies into this interpreter."
+        },
+        "mlmonitor.timeoutSeconds": {
+          "type": "number",
+          "default": 180,
+          "minimum": 10,
+          "maximum": 1800,
+          "description": "Maximum duration for an analyzer process, including runtime profiling."
+        },
+        "mlmonitor.maxOutputMb": {
+          "type": "number",
+          "default": 64,
+          "minimum": 1,
+          "maximum": 256,
+          "description": "Maximum JSON output accepted from an analyzer process."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run build",
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs && node scripts/test-python.mjs",
+    "package": "vsce package --allow-missing-repository --no-rewrite-relative-links",
+    "preview": "node scripts/preview.mjs",
+    "test:ui": "npm run build && node scripts/test-webview.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.95.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.2"
+  },
+  "overrides": {
+    "minimatch": "^11.0.22"
+  }
+}
