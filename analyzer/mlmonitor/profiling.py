@@ -44,7 +44,8 @@ def profile(value, provider='CPUExecutionProvider', iterations=20, shapes=None, 
     available = ort.get_available_providers()
     if provider not in available:
         raise AnalysisError(unavailable_provider_message(provider, available))
-    with tempfile.TemporaryDirectory(prefix='mlmonitor-profile-') as tmp:
+    # Windows keeps the ORT trace file locked while the session lives, so cleanup after an early error must not raise.
+    with tempfile.TemporaryDirectory(prefix='mlmonitor-profile-', ignore_cleanup_errors=True) as tmp:
         options = ort.SessionOptions()
         options.enable_profiling = True
         options.profile_file_prefix = str(Path(tmp) / 'trace')

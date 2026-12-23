@@ -88,7 +88,7 @@ class Inspector {
     const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
     try {
       const result = await runAnalyzer<T>({
-        pythonPath: config.get<string>('pythonPath', 'python3'), analyzerRoot: join(this.context.extensionPath, 'analyzer'), args,
+        pythonPath: configuredPython(config), analyzerRoot: join(this.context.extensionPath, 'analyzer'), args,
         signal: job.signal, timeoutMs: clamp(config.get<number>('timeoutSeconds', 180), 10, 1800) * 1000,
         maxOutputBytes: clamp(config.get<number>('maxOutputMb', 64), 1, 256) * 1024 * 1024,
       });
@@ -124,7 +124,7 @@ class Inspector {
       case 'ready':
         if (this.ready) return;
         this.ready = true; this.pending.splice(0).forEach(item => this.post(item));
-        this.post({ type: 'settings', pythonPath: vscode.workspace.getConfiguration('mlmonitor').get<string>('pythonPath', 'python3') });
+        this.post({ type: 'settings', pythonPath: configuredPython(vscode.workspace.getConfiguration('mlmonitor')) });
         if (this.initial) await this.load(this.initial);
         else if (this.demo) await this.load();
         return;
@@ -165,4 +165,10 @@ class Inspector {
     const style = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview.css'));
     return `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><title>MLMonitor</title><link href="${style}" rel="stylesheet"></head><body><div id="app"></div><script nonce="${nonce}" src="${script}"></script></body></html>`;
   }
+}
+
+/** The manifest default is `python3`, which does not exist on Windows; there the launcher is `python`. */
+function configuredPython(config: vscode.WorkspaceConfiguration): string {
+  const value = config.get<string>('pythonPath', 'python3');
+  return value === 'python3' && process.platform === 'win32' ? 'python' : value;
 }

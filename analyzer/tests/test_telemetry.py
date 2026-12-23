@@ -1,5 +1,9 @@
+import subprocess
+import sys
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from mlmonitor import telemetry
@@ -91,3 +95,35 @@ class SamplerTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class WindowsPortabilityTests(unittest.TestCase):
+    """Windows has no `resource` module and no os.pread; simulate both and check the analyzer still works."""
+
+    def test_imports_without_resource_module(self):
+        code = (
+            "import sys\n"
+            "sys.modules['resource'] = None\n"  # makes `import resource` raise ImportError
+            "from mlmonitor import telemetry\n"
+            "assert telemetry.resource is None\n"
+            "assert telemetry.peak_rss() >= 0\n"
+        )
+        root = Path(__file__).resolve().parents[1]
+        done = subprocess.run([sys.executable, '-c', code], cwd=root, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_column_read_without_pread(self):
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest('numpy not installed')
+        from mlmonitor import neurons
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'm.bin'
+            matrix = np.arange(12, dtype='<f4').reshape(4, 3)
+            matrix.tofile(path)
+            mapped = np.memmap(path, dtype='<f4', mode='r', shape=(4, 3))
+            with patch.object(neurons, '_HAS_PREAD', False):
+                column = neurons._column(mapped, 1)
+            self.assertEqual(column.tolist(), matrix[:, 1].tolist())
+            del mapped
