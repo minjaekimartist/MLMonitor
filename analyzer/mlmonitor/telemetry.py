@@ -97,9 +97,21 @@ def gpu_reader(provider, device_id):
     return None
 
 
-def _peak_rss():
+def peak_rss():
+    """Peak resident memory of this process.
+
+    Linux inherits ru_maxrss from the parent across fork+exec, so an analyzer launched by a large parent (the editor's
+    extension host, a test runner) would report the parent's peak. VmHWM belongs to this process's own address space.
+    """
+    try:
+        with open('/proc/self/status') as status:
+            for line in status:
+                if line.startswith('VmHWM:'):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    return int(peak if sys.platform == 'darwin' else peak * 1024)  # macOS reports bytes, Linux KiB
+    return int(peak if sys.platform == 'darwin' else peak * 1024)  # macOS reports bytes, other Unix KiB
 
 
 def _summary(values):
@@ -152,5 +164,5 @@ class Telemetry:
                 notes.append('GPU values come from the vendor utility for the whole device and include other processes. Utilization is the fraction of time a kernel was running, not how fully the chip was used.')
             else:
                 notes.append(f'No GPU samples were collected from {self._reader[0]}; the utility may be missing, unsupported, or too slow for this run length.')
-        self.result = {'intervalMs': int(INTERVAL_S * 1000), 'durationMs': elapsed * 1000, 'samples': len(self._cpu), 'cpuProcessPercent': _summary(self._cpu), 'peakRssBytes': _peak_rss(), 'gpu': gpu, 'notes': notes}
+        self.result = {'intervalMs': int(INTERVAL_S * 1000), 'durationMs': elapsed * 1000, 'samples': len(self._cpu), 'cpuProcessPercent': _summary(self._cpu), 'peakRssBytes': peak_rss(), 'gpu': gpu, 'notes': notes}
         return False

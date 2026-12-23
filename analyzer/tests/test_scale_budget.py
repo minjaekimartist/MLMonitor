@@ -15,16 +15,16 @@ ROOT = Path(__file__).resolve().parents[1]
 has = lambda name: importlib.util.find_spec(name) is not None
 
 CHILD = """
-import json, resource, sys, time
+import json, sys, time
 sys.path.insert(0, {root!r})
+from mlmonitor.telemetry import peak_rss
 from mlmonitor.formats import analyze
 from mlmonitor.neurons import inspect
 start = time.perf_counter()
 kind, path = sys.argv[1], sys.argv[2]
 result = analyze(path) if kind == 'analyze' else inspect(path, 'node-0', 5)
 seconds = time.perf_counter() - start
-peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-print(json.dumps({{'seconds': seconds, 'peakBytes': peak if sys.platform == 'darwin' else peak * 1024, 'jsonBytes': len(json.dumps(result))}}))
+print(json.dumps({{'seconds': seconds, 'peakBytes': peak_rss(), 'jsonBytes': len(json.dumps(result))}}))
 """
 
 

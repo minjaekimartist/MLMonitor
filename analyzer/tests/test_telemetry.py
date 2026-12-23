@@ -32,6 +32,20 @@ class ParserTests(unittest.TestCase):
         self.assertIsNone(gpu_reader('CUDAExecutionProvider', 99999))
 
 
+class PeakMemoryTests(unittest.TestCase):
+    def test_child_peak_is_its_own_not_the_parents(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+        blob = bytearray(300 * 1024 * 1024)  # raise this process's peak well above a bare interpreter's
+        for i in range(0, len(blob), 4096):
+            blob[i] = 1
+        code = f'import sys; sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r}); from mlmonitor.telemetry import peak_rss; print(peak_rss())'
+        child = int(subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=True).stdout)
+        self.assertLess(child, 200 * 1024 * 1024, 'inherited parent peak (Linux ru_maxrss) leaked into the child')
+        self.assertGreater(child, 1024 * 1024)
+
+
 class SamplerTests(unittest.TestCase):
     def test_sub_50ms_run_has_no_cpu_reading(self):
         with Telemetry() as t:
