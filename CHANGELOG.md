@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Local experiment tracking: `mlmonitor.init` / `log` / `finish`, `python -m mlmonitor runs`, and an Experiments view comparing runs. Files stay on this machine.
+- MLMonitor tab in the Activity Bar.
+- **MLMonitor: Install Python Package** installs the bundled analyzer into your interpreter.
+- The VSIX no longer includes the analyzer's tests.
+
 ## 0.3.0
 
 - Windows: the analyzer no longer crashes on import (`resource` is POSIX-only), peak memory uses `GetProcessMemoryInfo`, large-tensor column reads fall back to seek+read where `os.pread` is missing, and the default interpreter is `python` instead of `python3`. A Windows CI job runs the analyzer tests.

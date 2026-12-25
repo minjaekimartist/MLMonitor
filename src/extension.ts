@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { stat } from 'node:fs/promises';
 import { runAnalyzer } from './runner';
-import type { AnalysisReport, HostMessage, NeuronInspection, Profile, WebviewMessage } from './shared/types';
+import type { AnalysisReport, HostMessage, NeuronInspection, Profile, RunsData, WebviewMessage } from './shared/types';
 
 const modelFilters = { 'ML models': ['onnx', 'pt', 'pth', 'bin', 'safetensors', 'gguf', 'keras', 'h5', 'hdf5', 'tflite', 'pb', 'json', 'mlmodel'] };
 const supported = /\.(onnx|pt|pth|bin|safetensors|gguf|keras|h5|hdf5|tflite|pb|mlmodel|mlpackage)$|(?:^|[/\\])config\.json$|\.safetensors\.index\.json$/i;
@@ -30,6 +30,21 @@ export function activate(context: vscode.ExtensionContext): void {
   command('mlmonitor.compare', () => current ? current.chooseModel(false, true) : create().chooseModel());
   command('mlmonitor.profile', () => { const target = current ?? create(); target.openCompute(); });
   command('mlmonitor.export', () => current?.exportReport());
+  command('mlmonitor.runs', () => { const target = current ?? create(); target.openRuns(); });
+  command('mlmonitor.installPackage', () => installPackage(context));
+  // Activity Bar tab: a static list of entry points; the work happens in the editor panel.
+  const actions: Array<[string, string, string]> = [
+    ['Open model', 'mlmonitor.open', 'file'],
+    ['Open model folder', 'mlmonitor.openFolder', 'folder-opened'],
+    ['Experiment runs', 'mlmonitor.runs', 'graph-line'],
+    ['Compute profiler', 'mlmonitor.profile', 'dashboard'],
+    ['Demo model', 'mlmonitor.openDemo', 'beaker'],
+    ['Install Python package', 'mlmonitor.installPackage', 'cloud-download'],
+  ];
+  context.subscriptions.push(vscode.window.registerTreeDataProvider<[string, string, string]>('mlmonitor.home', {
+    getChildren: element => element ? [] : actions,
+    getTreeItem: ([label, id, icon]) => Object.assign(new vscode.TreeItem(label), { iconPath: new vscode.ThemeIcon(icon), command: { command: id, title: label } }),
+  }));
   const provider: vscode.CustomReadonlyEditorProvider = {
     openCustomDocument: uri => ({ uri, dispose() {} }),
     resolveCustomEditor: (document, panel) => { current = new Inspector(context, panel, document.uri); },
@@ -42,6 +57,7 @@ class Inspector {
   private comparison?: AnalysisReport;
   private file?: vscode.Uri;
   private job?: AbortController;
+  private runsJob?: AbortController;
   private ready = false;
   private disposed = false;
   private pending: HostMessage[] = [];
@@ -54,13 +70,14 @@ class Inspector {
     this.disposables.push(panel.webview.onDidReceiveMessage((message: unknown) => { void this.onMessage(message).catch(error => this.error(error)); }));
     this.disposables.push(panel.onDidChangeViewState(() => { if (panel.active) current = this; }));
     panel.onDidDispose(() => {
-      this.disposed = true; this.job?.abort(); this.disposables.forEach(disposable => disposable.dispose());
+      this.disposed = true; this.job?.abort(); this.runsJob?.abort(); this.disposables.forEach(disposable => disposable.dispose());
       if (current === this) current = undefined;
     });
   }
 
   reveal(): void { this.panel.reveal(); }
   openCompute(): void { this.reveal(); this.post({ type: 'navigate', tab: 'compute' }); }
+  openRuns(): void { this.reveal(); this.post({ type: 'navigate', tab: 'runs' }); }
   private post(message: HostMessage): void {
     if (this.disposed) return;
     if (!this.ready) this.pending.push(message);
@@ -97,6 +114,25 @@ class Inspector {
     finally { if (this.job === job) { this.job = undefined; this.post({ type: 'busy', busy: false }); } }
   }
 
+  /** Separate from `run`: refreshing experiments must not cancel a benchmark or show the busy banner. */
+  private async loadRuns(ids?: string[]): Promise<void> {
+    if (!vscode.workspace.isTrusted) throw new Error('Trust this workspace before launching the local analyzer.');
+    this.runsJob?.abort();
+    const job = new AbortController(); this.runsJob = job;
+    const config = vscode.workspace.getConfiguration('mlmonitor');
+    const directory = config.get<string>('runsDirectory', '').trim();
+    const where = directory ? ['--dir', directory] : [];
+    const call = <T>(args: string[]) => runAnalyzer<T>({ pythonPath: configuredPython(config), analyzerRoot: join(this.context.extensionPath, 'analyzer'), args: [...args, ...where], signal: job.signal, timeoutMs: 30000 });
+    try {
+      const list = await call<Omit<RunsData, 'details'>>(['runs', 'list']);
+      const known = new Set(list.runs.map(run => run.id));
+      let chosen = (ids ?? []).filter(id => known.has(id)).slice(0, 8);
+      if (ids === undefined && list.runs.length) chosen = [list.runs[0].id];
+      const details = chosen.length ? (await call<Pick<RunsData, 'details'> & { runs: RunsData['details'] }>(['runs', 'show', ...chosen])).runs : [];
+      if (this.runsJob === job) this.post({ type: 'runs', ...list, details });
+    } catch (error) { if (this.runsJob === job && !job.signal.aborted) this.error(error); }
+  }
+
   private async load(uri?: vscode.Uri, compare = false): Promise<void> {
     if (uri && (uri.scheme !== 'file' || (!supported.test(uri.fsPath) && !(await stat(uri.fsPath)).isDirectory()))) throw new Error('Choose a supported local model file or model directory.');
     await this.run<AnalysisReport>(uri ? ['analyze', uri.fsPath] : ['demo'], compare ? 'Analyzing comparison model…' : 'Reading model structure…', report => {
@@ -131,6 +167,8 @@ class Inspector {
       case 'open': await this.chooseModel(); return;
       case 'openFolder': await this.chooseModel(true); return;
       case 'demo': await this.load(); return;
+      case 'runs': await this.loadRuns(Array.isArray(message.ids) ? message.ids.filter(id => typeof id === 'string' && /^\d{8}-\d{6}-[0-9a-f]{6}$/.test(id)) : undefined); return;
+      case 'installPackage': await installPackage(this.context); return;
       case 'compare': if (this.report) await this.chooseModel(false, true); return;
       case 'clearComparison': this.comparison = undefined; this.publishReport(); return;
       case 'export': await this.exportReport(); return;
@@ -165,6 +203,17 @@ class Inspector {
     const style = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview.css'));
     return `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data:; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';"><title>MLMonitor</title><link href="${style}" rel="stylesheet"></head><body><div id="app"></div><script nonce="${nonce}" src="${script}"></script></body></html>`;
   }
+}
+
+/** Installs the Python package shipped inside the extension, so training scripts can `import mlmonitor`. */
+async function installPackage(context: vscode.ExtensionContext): Promise<void> {
+  if (!vscode.workspace.isTrusted) { void vscode.window.showWarningMessage('Trust this workspace before installing the MLMonitor Python package.'); return; }
+  const python = configuredPython(vscode.workspace.getConfiguration('mlmonitor'));
+  const confirm = await vscode.window.showInformationMessage(`Install the bundled mlmonitor package into "${python}" with pip?`, { modal: true }, 'Install');
+  if (confirm !== 'Install') return;
+  // ProcessExecution passes arguments without a shell, so paths need no quoting.
+  const task = new vscode.Task({ type: 'mlmonitor' }, vscode.TaskScope.Global, 'Install Python package', 'MLMonitor', new vscode.ProcessExecution(python, ['-m', 'pip', 'install', '--upgrade', join(context.extensionPath, 'analyzer')]));
+  await vscode.tasks.executeTask(task);
 }
 
 /** The manifest default is `python3`, which does not exist on Windows; there the launcher is `python`. */

@@ -32,6 +32,7 @@ test('extension host runs demo → neuron → export and reports errors through 
     },
     window: {
       registerCustomEditorProvider: () => disposable,
+      registerTreeDataProvider: () => disposable,
       showInformationMessage: async () => {},
       showSaveDialog: async () => uri(join(temporary, 'report.json')),
       createWebviewPanel: () => {

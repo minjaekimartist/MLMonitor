@@ -46,14 +46,27 @@ export interface NeuronInspection {
   weights: { count: number; min: number; max: number; mean: number; std: number; nonzero: number; sample: number[] };
   bias?: number; notes: string[];
 }
+export interface RunInfo {
+  id: string; project: string; name: string; status: 'running' | 'finished' | 'failed' | 'crashed';
+  createdAt: number; updatedAt: number; finishedAt: number | null;
+}
+export type MetricValue = number | 'NaN' | 'Infinity' | '-Infinity';
+export interface RunDetail extends RunInfo {
+  config: Record<string, unknown>; summary: Record<string, MetricValue>;
+  series: Record<string, Array<[number, MetricValue]>>;
+}
+export interface RunsData { directory: string; total: number; runs: RunInfo[]; details: RunDetail[] }
 export type HostMessage =
   | { type: 'report'; report: AnalysisReport; comparison?: AnalysisReport }
   | { type: 'busy'; busy: boolean; message?: string }
   | { type: 'error'; message: string }
   | { type: 'neuron'; result: NeuronInspection }
-  | { type: 'navigate'; tab: 'compute' }
+  | { type: 'navigate'; tab: 'compute' | 'runs' }
+  | ({ type: 'runs' } & RunsData)
   | { type: 'settings'; pythonPath: string };
 export type WebviewMessage =
+  | { type: 'runs'; ids?: string[] }
+  | { type: 'installPackage' }
   | { type: 'ready' | 'open' | 'openFolder' | 'demo' | 'compare' | 'clearComparison' | 'export' | 'cancel' | 'settings' }
   | { type: 'profile'; provider: string; iterations: number; shapes: Record<string, number[]>; deviceId?: number; allowCpuFallback?: boolean }
   | { type: 'neuron'; nodeId: string; index: number };
