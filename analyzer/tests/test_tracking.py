@@ -64,6 +64,7 @@ class TrackingTest(unittest.TestCase):
         run = self.start()
         run._done.set()  # stop heartbeats, as a killed process would
         run._thread.join()
+        run._metrics.close()  # Windows cannot delete the temporary directory while this is open.
         meta = json.loads((run.path / 'meta.json').read_text())
         meta['updatedAt'] = time.time() - tracking.STALE_AFTER_S - 1
         (run.path / 'meta.json').write_text(json.dumps(meta))
