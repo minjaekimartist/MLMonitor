@@ -1,13 +1,16 @@
-import type { AnalysisReport, HostMessage, ModelNode, NeuronInspection, Shape, WebviewMessage } from '../src/shared/types';
+import type { AnalysisReport, HostMessage, MetricValue, ModelNode, NeuronInspection, RunDetail, RunsData, Shape, WebviewMessage } from '../src/shared/types';
 
 declare function acquireVsCodeApi(): { postMessage(message: WebviewMessage): void; getState(): SavedState | undefined; setState(state: SavedState): void };
-interface SavedState { tab: Tab; selectedId?: string; query?: string }
+interface SavedState { tab: Tab; selectedId?: string; query?: string; showRuns?: boolean }
 type Tab = 'overview' | 'graph' | 'layers' | 'compute';
 const vscode = acquireVsCodeApi();
 const saved = vscode.getState();
 let tab: Tab = saved?.tab ?? 'overview';
 let selectedId = saved?.selectedId ?? '';
 let query = saved?.query ?? '';
+let showRuns = saved?.showRuns ?? false;
+let runs: RunsData | undefined;
+let runIds: string[] | undefined;
 let report: AnalysisReport | undefined;
 let comparison: AnalysisReport | undefined;
 let neuron: NeuronInspection | undefined;
@@ -37,7 +40,7 @@ function button(label: string, onClick: () => void, className = 'button', icon?:
 }
 function badge(text: string, tone = ''): HTMLElement { return el('span', `badge ${tone}`, text); }
 function send(message: WebviewMessage): void { vscode.postMessage(message); }
-function persist(): void { vscode.setState({ tab, selectedId, query }); }
+function persist(): void { vscode.setState({ tab, selectedId, query, showRuns }); }
 function num(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return 'Unknown';
   if (value >= 1e12) return `${(value / 1e12).toFixed(2)}T`;
@@ -79,6 +82,7 @@ function render(): void {
     const alert = append(el('div', 'error-banner'), el('span', '', error), button('Dismiss', () => { error = ''; render(); }, 'text-button'));
     alert.setAttribute('role', 'alert'); append(app, alert);
   }
+  if (showRuns) { append(app, renderRuns()); return; }
   if (!report) { append(app, renderWelcome()); return; }
   append(app, renderModelHeader());
   if (comparison) append(app, renderComparison());
@@ -102,8 +106,9 @@ function renderHeader(): HTMLElement {
   const actions = el('div', 'topbar-actions');
   const open = button('Open model', () => send({ type: 'open' }), 'button button-subtle', 'open'); open.disabled = busy;
   const folder = button('Open folder', () => send({ type: 'openFolder' }), 'button button-subtle', 'layers'); folder.disabled = busy;
-  append(actions, open, folder);
-  if (report) {
+  const experiments = button(showRuns ? 'Back to model' : 'Experiments', () => openRuns(!showRuns), 'button button-subtle', 'overview');
+  append(actions, open, folder, experiments);
+  if (report && !showRuns) {
     const compare = button('Compare', () => send({ type: 'compare' }), 'button button-subtle', 'compare'); compare.disabled = busy;
     const exp = button('Export', () => send({ type: 'export' }), 'button button-subtle', 'export'); exp.disabled = busy;
     append(actions, compare, exp);
@@ -435,6 +440,79 @@ function renderCompute(): HTMLElement {
   if (hw.notes.length) { const notes = el('section', 'panel'); append(notes, sectionTitle('Hardware detection notes')); hw.notes.forEach(note => append(notes, el('p', 'note', note))); append(page, notes); }
   return page;
 }
+function openRuns(open: boolean): void {
+  showRuns = open; persist(); render();
+  if (open) requestRuns();
+}
+function requestRuns(): void { send({ type: 'runs', ids: runIds }); }
+function metricText(value: MetricValue | undefined): string {
+  if (value === undefined) return '—';
+  return typeof value === 'number' ? value.toLocaleString('en', { maximumSignificantDigits: 6 }) : value;
+}
+const MAX_COMPARED = 6;
+function renderRuns(): HTMLElement {
+  const page = el('main', 'runs-page');
+  append(page, append(sectionTitle('Experiment runs', 'TRACKED ON THIS MACHINE'), button('Refresh', requestRuns, 'button button-subtle')));
+  if (!runs) return append(page, el('p', 'muted', 'Reading runs…'));
+  append(page, el('p', 'fine-print mono', runs.directory));
+  if (!runs.runs.length) {
+    append(page, el('p', 'section-description', 'No runs yet. Install the bundled Python package, then log from your training script:'),
+      el('pre', 'formula', "import mlmonitor\n\nwith mlmonitor.init(project='demo', config={'lr': 0.001}) as run:\n    for step in range(100):\n        run.log({'loss': 1 / (step + 1)})"),
+      button('Install Python package', () => send({ type: 'installPackage' }), 'button button-primary'));
+    return page;
+  }
+  const chosen = new Set(runs.details.map(run => run.id));
+  const table = el('table', 'data-table'), head = el('tr'), body = el('tbody');
+  ['Compare', 'Run', 'Project', 'Status', 'Started'].forEach(label => append(head, el('th', '', label)));
+  runs.runs.forEach(run => {
+    const box = el('input'); box.type = 'checkbox'; box.checked = chosen.has(run.id); box.disabled = !box.checked && chosen.size >= MAX_COMPARED; box.setAttribute('aria-label', `Show ${run.name}`);
+    box.addEventListener('change', () => { runIds = box.checked ? [...chosen, run.id] : [...chosen].filter(id => id !== run.id); requestRuns(); });
+    const series = runs!.details.findIndex(detail => detail.id === run.id);
+    append(body, append(el('tr'), append(el('td'), box), append(el('td'), series >= 0 ? el('span', `run-swatch run-color-${series}`) : null, el('span', 'mono', run.name)), el('td', '', run.project), append(el('td'), badge(run.status, run.status === 'finished' ? 'mint' : run.status === 'running' ? 'blue' : 'purple')), el('td', 'mono muted', new Date(run.createdAt * 1000).toLocaleString())));
+  });
+  const thead = el('thead'); append(thead, head); append(table, thead, body);
+  append(page, append(el('div', 'table-wrap runs-list'), table));
+  if (runs.total > runs.runs.length) append(page, el('p', 'fine-print', `Showing the newest ${runs.runs.length} of ${runs.total} runs.`));
+  if (!runs.details.length) return append(page, el('p', 'muted', `Select up to ${MAX_COMPARED} runs to plot them.`));
+  const keys = [...new Set(runs.details.flatMap(run => Object.keys(run.series)))].sort((a, b) => Number(a.startsWith('system/')) - Number(b.startsWith('system/')) || a.localeCompare(b));
+  const charts = el('div', 'chart-grid');
+  keys.slice(0, 40).forEach(key => append(charts, renderChart(key, runs!.details)));
+  append(page, charts);
+  if (keys.length > 40) append(page, el('p', 'fine-print', `Showing 40 of ${keys.length} metrics.`));
+  for (const [title, field] of [['Config', 'config'], ['Latest values', 'summary']] as const) {
+    const names = [...new Set(runs.details.flatMap(run => Object.keys(run[field])))].sort();
+    if (!names.length) continue;
+    const compare = el('table', 'data-table'), header = el('tr'), rows = el('tbody');
+    ['Name', ...runs.details.map(run => run.name)].forEach(label => append(header, el('th', '', label)));
+    names.forEach(name => append(rows, append(el('tr'), el('td', 'mono', name), ...runs!.details.map(run => {
+      const value = run[field][name];
+      return el('td', 'mono', field === 'summary' ? metricText(value as MetricValue | undefined) : value === undefined ? '—' : typeof value === 'string' ? value : JSON.stringify(value));
+    }))));
+    const top = el('thead'); append(top, header); append(compare, top, rows);
+    append(page, append(el('section', 'panel'), sectionTitle(title), append(el('div', 'table-wrap'), compare)));
+  }
+  return page;
+}
+function renderChart(key: string, details: RunDetail[]): HTMLElement {
+  const card = append(el('section', 'panel chart-card'), el('h3', 'mono', key));
+  const lines = details.map(run => (run.series[key] ?? []).filter((point): point is [number, number] => typeof point[1] === 'number'));
+  const points = lines.flat();
+  const skipped = details.reduce((sum, run) => sum + (run.series[key]?.length ?? 0), 0) - points.length;
+  if (points.length) {
+    // reduce, not Math.min(...), so long series cannot overflow the argument limit.
+    const range = (axis: 0 | 1) => points.reduce(([low, high], p) => [Math.min(low, p[axis]), Math.max(high, p[axis])], [Infinity, -Infinity]);
+    const [x0, x1] = range(0), [y0, y1] = range(1);
+    const x = (v: number) => x1 === x0 ? 160 : 4 + 312 * (v - x0) / (x1 - x0), y = (v: number) => y1 === y0 ? 60 : 116 - 112 * (v - y0) / (y1 - y0);
+    const chart = svg('svg', { viewBox: '0 0 320 120', class: 'run-chart', role: 'img', 'aria-label': `${key} by step, ${metricText(y0)} to ${metricText(y1)}` });
+    lines.forEach((line, i) => {
+      if (line.length === 1) chart.appendChild(svg('circle', { cx: String(x(line[0][0])), cy: String(y(line[0][1])), r: '3', class: `run-dot run-color-${i}` }));
+      else if (line.length) chart.appendChild(svg('polyline', { points: line.map(([s, v]) => `${x(s).toFixed(1)},${y(v).toFixed(1)}`).join(' '), class: `run-line run-color-${i}` }));
+    });
+    append(card, el('div', 'chart-scale mono muted', `max ${metricText(y1)}`), chart as unknown as HTMLElement, el('div', 'chart-scale mono muted', `min ${metricText(y0)} · steps ${x0}–${x1}`));
+  }
+  if (skipped) append(card, el('p', 'note', `${skipped} non-finite value${skipped === 1 ? '' : 's'} (NaN or infinity) not plotted.`));
+  return card;
+}
 function renderFooter(): HTMLElement { return append(el('footer', 'footer'), el('span', '', 'MLMonitor'), el('span', '', 'Local analysis · no model upload'), el('span', 'mono', 'schema 1.0')); }
 window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
   const message = event.data;
@@ -445,10 +523,19 @@ window.addEventListener('message', (event: MessageEvent<HostMessage>) => {
     if (changed) { selectedId = report.nodes[0]?.id ?? ''; neuron = undefined; listLimit = 250; graphStart = 0; zoom = 1; query = ''; profileDraft = undefined; }
     if (!report.nodes.some(n => n.id === selectedId)) selectedId = report.nodes[0]?.id ?? '';
     error = ''; persist(); render();
+  } else if (message.type === 'runs') {
+    const next: RunsData = { directory: message.directory, total: message.total, runs: message.runs, details: message.details };
+    runIds = next.details.map(run => run.id);
+    if (JSON.stringify(next) !== JSON.stringify(runs)) { runs = next; if (showRuns) render(); }
   } else if (message.type === 'busy') { busy = message.busy; busyMessage = message.message ?? ''; render(); }
   else if (message.type === 'error') { error = message.message; render(); }
   else if (message.type === 'neuron') { neuron = message.result; render(); }
-  else if (message.type === 'navigate') { tab = message.tab; persist(); render(); }
+  else if (message.type === 'navigate') {
+    if (message.tab === 'runs') openRuns(true);
+    else { tab = message.tab; showRuns = false; persist(); render(); }
+  }
 });
 render();
 send({ type: 'ready' });
+if (showRuns) requestRuns();
+setInterval(() => { if (showRuns && !document.hidden && runs?.runs.some(run => run.status === 'running')) requestRuns(); }, 5000);

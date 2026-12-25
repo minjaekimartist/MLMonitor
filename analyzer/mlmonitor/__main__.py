@@ -24,6 +24,14 @@ def parser():
     doctor.add_argument('--provider', default='CPUExecutionProvider')
     doctor.add_argument('--device-id', type=int, default=0)
     doctor.add_argument('--iterations', type=int, default=50)
+    runs = commands.add_parser('runs', help='Read locally tracked experiment runs')
+    actions = runs.add_subparsers(dest='action', required=True)
+    listing = actions.add_parser('list', help='List runs, newest first')
+    show = actions.add_parser('show', help='Show config, summary and metric series')
+    show.add_argument('ids', nargs='+')
+    show.add_argument('--points', type=int, default=600, help='Maximum points per metric')
+    for item in (listing, show):
+        item.add_argument('--dir', help='Tracking directory (default: $MLMONITOR_DIR or ~/.mlmonitor)')
     neuron = commands.add_parser('neuron', help='Inspect an output unit/channel or stored tensor row')
     neuron.add_argument('path')
     neuron.add_argument('--node', required=True)
@@ -51,6 +59,9 @@ def main(argv=None):
             elif args.command == 'doctor':
                 from .doctor import doctor
                 result = doctor(args.provider, args.device_id, args.iterations)
+            elif args.command == 'runs':
+                from .tracking import list_runs, show_runs
+                result = list_runs(args.dir) if args.action == 'list' else show_runs(args.ids, args.dir, args.points)
             else:
                 from .neurons import inspect
                 result = inspect('__demo__' if args.path == 'demo' else args.path, args.node, args.index)

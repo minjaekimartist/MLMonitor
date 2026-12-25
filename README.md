@@ -28,10 +28,33 @@ To install a local build in your regular VS Code instance:
 
 ```sh
 npm run package
-code --install-extension mlmonitor-0.3.0.vsix
+code --install-extension mlmonitor-0.4.0.vsix
 ```
 
 You can also use **Extensions → … → Install from VSIX…**. No Marketplace publication is required. Maintainers: see [publishing](docs/publishing.md).
+
+## Track experiments locally
+
+A small `wandb`-style tracker: your training script writes files on this machine, and the extension plots them. There is no account, server or upload.
+
+Run **MLMonitor: Install Python Package** to install the analyzer bundled in the extension into the `mlmonitor.pythonPath` interpreter (pip may need network access for build tools). Train with that interpreter, or from a source checkout use `python -m pip install ./analyzer` in your training environment.
+
+```python
+import mlmonitor
+
+with mlmonitor.init(project='mnist', name='baseline', config={'lr': 1e-3}) as run:
+    for step in range(100):
+        run.log({'loss': 1 / (step + 1)}, step=step)
+```
+
+`mlmonitor.init()`, `mlmonitor.log()` and `mlmonitor.finish()` also work without the `with` block. Open the **MLMonitor** tab in the Activity Bar and choose **Experiment runs** to compare up to six runs: metric charts, config and latest values, refreshed while a run is active. From a terminal:
+
+```sh
+python -m mlmonitor runs list
+python -m mlmonitor runs show <run-id> [<run-id> ...]
+```
+
+Runs are stored under `~/.mlmonitor/runs`, one folder each; delete a folder to delete a run. To use another location, set `MLMONITOR_DIR` for training and the `mlmonitor.runsDirectory` setting to the same folder. Metrics must be numbers. Each run also records process CPU and peak memory every five seconds, plus NVIDIA GPU 0 use when `nvidia-smi` is present. A run that stops reporting for a minute without finishing shows as `crashed`. Charts downsample long series, so brief spikes can be missed. This is not compatible with the `wandb` library or service: there are no sweeps, artifacts or media logging.
 
 ## Explore a model
 

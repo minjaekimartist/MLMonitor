@@ -27,6 +27,8 @@ exports.run = async function run() {
 
   await vscode.workspace.getConfiguration('mlmonitor').update('pythonPath', process.env.MLMONITOR_TEST_PYTHON, vscode.ConfigurationTarget.Global);
 
+  assert.equal(extension.packageJSON.contributes.views.mlmonitor[0].id, 'mlmonitor.home');
+
   // Command → webview panel → Python analyzer → report applied (panel title is set only after a valid report).
   await vscode.commands.executeCommand('mlmonitor.openDemo');
   await extension.activate();

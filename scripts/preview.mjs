@@ -41,6 +41,11 @@ const server = http.createServer(async (req, res) => {
         data = { type: 'report', report };
       }
       else if (message.type === 'demo' || message.type === 'open') data = { type: 'report', report: await analyze(['demo']) };
+      else if (message.type === 'runs') {
+        const list = await analyze(['runs', 'list']);
+        const ids = Array.isArray(message.ids) ? message.ids.map(String) : list.runs.slice(0, 1).map(run => run.id);
+        data = { type: 'runs', ...list, details: ids.length ? (await analyze(['runs', 'show', ...ids])).runs : [] };
+      }
       else if (message.type === 'compare') data = { type: 'report', report: await analyze(['demo']), comparison: await analyze(['analyze', join(root, 'examples/generated/tiny-branch.onnx')]) };
       else if (message.type === 'neuron') data = { type: 'neuron', result: await analyze(['neuron', 'demo', '--node', message.nodeId, '--index', String(message.index)]) };
       else if (message.type === 'profile') data = { type: 'error', message: 'Use the installed extension or CLI to profile a model file.' };

@@ -2,7 +2,7 @@
   "name": "mlmonitor",
   "displayName": "MLMonitor — Model & Compute Inspector",
   "description": "Inspect Hugging Face, GGUF, ONNX, PyTorch, Keras, TensorFlow, TFLite and Core ML. Profile ONNX on CPU, CUDA and ROCm.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "mlmonitor",
   "license": "MIT",
   "engines": {
@@ -43,6 +43,23 @@
     }
   },
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "mlmonitor",
+          "title": "MLMonitor",
+          "icon": "media/activity.svg"
+        }
+      ]
+    },
+    "views": {
+      "mlmonitor": [
+        {
+          "id": "mlmonitor.home",
+          "name": "MLMonitor"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "mlmonitor.open",
@@ -75,6 +92,14 @@
       {
         "command": "mlmonitor.export",
         "title": "MLMonitor: Export Analysis Report"
+      },
+      {
+        "command": "mlmonitor.runs",
+        "title": "MLMonitor: Open Experiment Runs"
+      },
+      {
+        "command": "mlmonitor.installPackage",
+        "title": "MLMonitor: Install Python Package"
       }
     ],
     "menus": {
@@ -149,6 +174,12 @@
           "default": "python3",
           "scope": "machine",
           "description": "Python 3.10+ executable or absolute virtual environment interpreter path. Install optional analyzer dependencies into this interpreter."
+        },
+        "mlmonitor.runsDirectory": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Folder holding tracked experiment runs. Empty uses MLMONITOR_DIR or ~/.mlmonitor. Training scripts must write to the same folder."
         },
         "mlmonitor.timeoutSeconds": {
           "type": "number",

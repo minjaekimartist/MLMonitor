@@ -8,6 +8,8 @@ node_modules/**
 **/__pycache__/**
 **/*.pyc
 **/*.egg-info/**
+analyzer/build/**
+analyzer/tests/**
 .venv*/**
 dist/*.map
 tsconfig.json
