@@ -1,11 +1,8 @@
 # Changelog
 
-## Unreleased
-
-- Windows: the analyzer no longer crashes on import (`resource` is POSIX-only), peak memory uses `GetProcessMemoryInfo`, large-tensor column reads fall back to seek+read where `os.pread` is missing, and the default interpreter is `python` instead of `python3`. A Windows CI job runs the analyzer tests.
-
 ## 0.3.0
 
+- Windows: the analyzer no longer crashes on import (`resource` is POSIX-only), peak memory uses `GetProcessMemoryInfo`, large-tensor column reads fall back to seek+read where `os.pread` is missing, and the default interpreter is `python` instead of `python3`. A Windows CI job runs the analyzer tests.
 - Graph view pages through large models and recenters on the selected layer instead of showing only the first 120 operations.
 - TFLite (CPU interpreter) and Core ML (per compute-unit request, macOS) latency benchmarks, with explicit statements that neither provides operator timing or placement evidence.
 - Benchmarks sample resource use during measured runs: process CPU, peak memory, and GPU utilization/memory via `nvidia-smi`, `amd-smi` or `rocm-smi`.
